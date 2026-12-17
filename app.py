@@ -260,13 +260,33 @@ def parse_number(value, label):
 
 
 def parse_daily_workbook(file_storage):
-    from openpyxl import load_workbook
-    workbook = load_workbook(BytesIO(file_storage.read()), read_only=True, data_only=True)
-    if not workbook.worksheets:
-        raise ValueError("Workbook has no worksheets")
-    sheet = workbook.active
-    iterator = sheet.iter_rows(values_only=True)
-    headers = next(iterator, None)
+    filename = (file_storage.filename or "").lower()
+    file_bytes = file_storage.read()
+    if filename.endswith(".xlsx"):
+        from openpyxl import load_workbook
+        workbook = load_workbook(BytesIO(file_bytes), read_only=True, data_only=True)
+        if not workbook.worksheets:
+            raise ValueError("Workbook has no worksheets")
+        sheet = workbook.active
+        iterator = sheet.iter_rows(values_only=True)
+        headers = next(iterator, None)
+        data_rows = list(iterator)
+        workbook.close()
+    elif filename.endswith(".ods"):
+        try:
+            import pandas as pd
+            frame = pd.read_excel(BytesIO(file_bytes), engine="odf", header=None)
+        except ImportError:
+            raise ValueError("ODS support is not installed yet. Please try again after the next deployment.")
+        except Exception as exc:
+            raise ValueError(f"Unable to read ODS workbook: {exc}")
+        if frame.empty:
+            raise ValueError("Workbook has no worksheets or data")
+        headers = frame.iloc[0].tolist()
+        data_rows = frame.iloc[1:].itertuples(index=False, name=None)
+    else:
+        raise ValueError("Only .xlsx and .ods files are supported.")
+
     if not headers:
         raise ValueError("The first row must contain column headers")
     positions = {}
@@ -282,7 +302,7 @@ def parse_daily_workbook(file_storage):
         raise ValueError("Missing required columns: " + ", ".join(missing))
     parsed = []
     errors = []
-    for row_number, row in enumerate(iterator, start=2):
+    for row_number, row in enumerate(data_rows, start=2):
         if not row or all(value is None or str(value).strip() == "" for value in row):
             continue
         try:
@@ -299,7 +319,6 @@ def parse_daily_workbook(file_storage):
             })
         except (ValueError, IndexError) as exc:
             errors.append(f"Row {row_number}: {exc}")
-    workbook.close()
     if not parsed and not errors:
         raise ValueError("No data rows found below the headers")
     if errors:
