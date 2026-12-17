@@ -1,6 +1,9 @@
 import os
-from datetime import datetime
-from flask import Flask, render_template, request
+from datetime import datetime, date
+import json
+import re
+from io import BytesIO
+from flask import Flask, render_template, request, session, redirect, url_for, flash
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from dotenv import load_dotenv
@@ -9,6 +12,7 @@ load_dotenv()
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.getenv("SECRET_KEY", "dev-only-change-this")
+app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
 engine = None
@@ -145,6 +149,236 @@ def accuracy_per_field():
         field_names=field_names,
         db_status=db_status,
     )
+
+
+# Daily source imports are stored independently for INTERNAL and EXTERNAL.
+# This additive table does not alter or delete existing monthly/history tables.
+def ensure_daily_table(conn):
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS daily_accuracy (
+            id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT NOT NULL REFERENCES projects(id),
+            source_type VARCHAR(10) NOT NULL CHECK (source_type IN ('INTERNAL','EXTERNAL')),
+            work_date DATE NOT NULL,
+            billed_processed NUMERIC(14,2) NOT NULL,
+            audited NUMERIC(14,2) NOT NULL,
+            error_count NUMERIC(14,2) NOT NULL,
+            source_file VARCHAR(255) NOT NULL,
+            imported_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            UNIQUE (project_id, source_type, work_date)
+        )
+    """))
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS daily_import_history (
+            id BIGSERIAL PRIMARY KEY,
+            source_type VARCHAR(10) NOT NULL CHECK (source_type IN ('INTERNAL','EXTERNAL')),
+            source_file VARCHAR(255) NOT NULL,
+            rows_read INTEGER NOT NULL DEFAULT 0,
+            rows_imported INTEGER NOT NULL DEFAULT 0,
+            status VARCHAR(20) NOT NULL,
+            notes TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    """))
+
+
+HEADER_ALIASES = {
+    "project": {"project", "projectname", "account", "accountname"},
+    "date": {"date", "workdate", "billingdate", "reportdate", "processdate"},
+    "billed_processed": {"billedprocessed", "billed", "processed", "totalbilledprocessed"},
+    "audited": {"audited", "total audited", "audit", "total audit"},
+    "error_count": {"error", "errors", "errorcount", "totalerror", "totalerrors"},
+}
+
+
+def normalized_header(value):
+    return re.sub(r"[^a-z0-9]", "", str(value or "").strip().lower())
+
+
+def parse_work_date(value):
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, (int, float)):
+        # Excel serial date support
+        from openpyxl.utils.datetime import from_excel
+        return from_excel(value).date().isoformat()
+    raw = str(value or "").strip()
+    if not raw:
+        raise ValueError("Missing work date")
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%d/%m/%Y", "%d-%b-%Y", "%b %d, %Y"):
+        try:
+            return datetime.strptime(raw, fmt).date().isoformat()
+        except ValueError:
+            continue
+    raise ValueError(f"Unrecognized date: {raw}")
+
+
+def parse_number(value, label):
+    if value is None or str(value).strip() == "":
+        raise ValueError(f"Missing {label}")
+    try:
+        number = float(str(value).replace(",", "").replace("%", "").strip())
+    except (TypeError, ValueError):
+        raise ValueError(f"{label} must be numeric")
+    if number < 0:
+        raise ValueError(f"{label} cannot be negative")
+    return number
+
+
+def parse_daily_workbook(file_storage):
+    from openpyxl import load_workbook
+    workbook = load_workbook(BytesIO(file_storage.read()), read_only=True, data_only=True)
+    if not workbook.worksheets:
+        raise ValueError("Workbook has no worksheets")
+    sheet = workbook.active
+    iterator = sheet.iter_rows(values_only=True)
+    headers = next(iterator, None)
+    if not headers:
+        raise ValueError("The first row must contain column headers")
+    positions = {}
+    aliases = {key: {normalized_header(v) for v in values} for key, values in HEADER_ALIASES.items()}
+    for index, heading in enumerate(headers):
+        normalized = normalized_header(heading)
+        for key, accepted in aliases.items():
+            if normalized in accepted and key not in positions:
+                positions[key] = index
+    required = ("project", "date", "billed_processed", "audited", "error_count")
+    missing = [key for key in required if key not in positions]
+    if missing:
+        raise ValueError("Missing required columns: " + ", ".join(missing))
+    parsed = []
+    errors = []
+    for row_number, row in enumerate(iterator, start=2):
+        if not row or all(value is None or str(value).strip() == "" for value in row):
+            continue
+        try:
+            project_name = str(row[positions["project"]] or "").strip().upper()
+            if not project_name:
+                raise ValueError("Missing project")
+            parsed.append({
+                "project": project_name,
+                "work_date": parse_work_date(row[positions["date"]]),
+                "billed_processed": parse_number(row[positions["billed_processed"]], "Billed Processed"),
+                "audited": parse_number(row[positions["audited"]], "Audited"),
+                "error_count": parse_number(row[positions["error_count"]], "Error"),
+                "row_number": row_number,
+            })
+        except (ValueError, IndexError) as exc:
+            errors.append(f"Row {row_number}: {exc}")
+    workbook.close()
+    if not parsed and not errors:
+        raise ValueError("No data rows found below the headers")
+    if errors:
+        raise ValueError(" | ".join(errors[:10]))
+    if len(parsed) > 500:
+        raise ValueError("Maximum 500 daily summary rows per upload")
+    return parsed
+
+
+@app.route("/upload/<source_type>", methods=["GET", "POST"])
+def daily_upload(source_type):
+    source_type = source_type.upper()
+    if source_type not in ("INTERNAL", "EXTERNAL"):
+        return "Not found", 404
+    db_status = "Connected" if engine else "Not configured"
+    if not engine:
+        flash("Database is not configured.", "error")
+        return render_template("daily_upload.html", source_type=source_type, db_status=db_status, preview=None)
+    try:
+        with engine.begin() as conn:
+            ensure_daily_table(conn)
+            projects = conn.execute(text("SELECT id, name FROM projects WHERE is_active=TRUE ORDER BY name")).mappings().all()
+    except SQLAlchemyError:
+        flash("Unable to connect to the database.", "error")
+        return render_template("daily_upload.html", source_type=source_type, db_status="Connection error", preview=None)
+
+    if request.method == "POST":
+        upload = request.files.get("workbook")
+        if not upload or not upload.filename:
+            flash("Choose an .xlsx workbook first.", "error")
+        elif not upload.filename.lower().endswith(".xlsx"):
+            flash("Only .xlsx files are supported for now.", "error")
+        else:
+            try:
+                rows = parse_daily_workbook(upload)
+                project_lookup = {p["name"].strip().upper(): p["id"] for p in projects}
+                unknown = sorted({r["project"] for r in rows if r["project"] not in project_lookup})
+                if unknown:
+                    raise ValueError("Unknown project name(s): " + ", ".join(unknown))
+                for row in rows:
+                    row["project_id"] = project_lookup[row["project"]]
+                session[f"daily_preview_{source_type}"] = rows
+                session[f"daily_filename_{source_type}"] = upload.filename[:255]
+                flash(f"Validated {len(rows)} daily project record(s). Review the preview, then confirm import.", "success")
+            except Exception as exc:
+                flash(str(exc), "error")
+
+    preview = session.get(f"daily_preview_{source_type}")
+    filename = session.get(f"daily_filename_{source_type}")
+    return render_template("daily_upload.html", source_type=source_type, db_status=db_status,
+                           preview=preview, filename=filename, projects=projects)
+
+
+@app.post("/upload/<source_type>/confirm")
+def confirm_daily_upload(source_type):
+    source_type = source_type.upper()
+    if source_type not in ("INTERNAL", "EXTERNAL"):
+        return "Not found", 404
+    rows = session.get(f"daily_preview_{source_type}")
+    filename = session.get(f"daily_filename_{source_type}", "daily-upload.xlsx")
+    if not rows:
+        flash("Preview expired. Please upload the workbook again.", "error")
+        return redirect(url_for("daily_upload", source_type=source_type))
+    try:
+        with engine.begin() as conn:
+            ensure_daily_table(conn)
+            for row in rows:
+                conn.execute(text("""
+                    INSERT INTO daily_accuracy
+                      (project_id, source_type, work_date, billed_processed, audited, error_count, source_file)
+                    VALUES
+                      (:project_id, :source_type, :work_date, :billed_processed, :audited, :error_count, :source_file)
+                    ON CONFLICT (project_id, source_type, work_date)
+                    DO UPDATE SET
+                      billed_processed = EXCLUDED.billed_processed,
+                      audited = EXCLUDED.audited,
+                      error_count = EXCLUDED.error_count,
+                      source_file = EXCLUDED.source_file,
+                      imported_at = NOW()
+                """), {**row, "source_type": source_type, "source_file": filename})
+            conn.execute(text("""
+                INSERT INTO daily_import_history
+                  (source_type, source_file, rows_read, rows_imported, status, notes)
+                VALUES (:source_type, :source_file, :rows_read, :rows_imported, 'SUCCESS',
+                        'Daily records inserted or updated by project and work date')
+            """), {"source_type": source_type, "source_file": filename,
+                   "rows_read": len(rows), "rows_imported": len(rows)})
+        session.pop(f"daily_preview_{source_type}", None)
+        session.pop(f"daily_filename_{source_type}", None)
+        flash(f"Successfully imported {len(rows)} {source_type} daily record(s). Existing dates were updated, not duplicated.", "success")
+    except SQLAlchemyError as exc:
+        flash("Import failed. No partial changes were committed. Check database connectivity and try again.", "error")
+    return redirect(url_for("daily_upload", source_type=source_type))
+
+
+@app.get("/import-history")
+def daily_import_history():
+    db_status = "Connected" if engine else "Not configured"
+    history = []
+    if engine:
+        try:
+            with engine.begin() as conn:
+                ensure_daily_table(conn)
+                history = conn.execute(text("""
+                    SELECT source_type, source_file, rows_read, rows_imported, status, created_at
+                    FROM daily_import_history ORDER BY created_at DESC LIMIT 100
+                """)).mappings().all()
+        except SQLAlchemyError:
+            db_status = "Connection error"
+    return render_template("import_history.html", history=history, db_status=db_status)
+
 
 
 @app.get("/health")
