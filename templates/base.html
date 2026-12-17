@@ -13,8 +13,8 @@
   <aside class="sidebar">
     <div class="brand"><span class="brand-mark">RA</span><span>Running Accuracy<br><small>MONITOR</small></span></div>
     <div class="nav-label">WORKSPACE</div>
-    <a class="nav-item active" href="/">▦ <span>Dashboard</span></a>
-    <a class="nav-item disabled" href="#">▤ <span>Running Accuracy</span></a>
+    <a class="nav-item {% if request.endpoint == 'dashboard' %}active{% endif %}" href="/">▦ <span>Dashboard</span></a>
+    <a class="nav-item {% if request.endpoint == 'running_accuracy' %}active{% endif %}" href="{{ url_for('running_accuracy') }}">▤ <span>Running Accuracy</span></a>
     <a class="nav-item disabled" href="#">▧ <span>Accuracy per Field</span></a>
     <a class="nav-item disabled" href="#">◫ <span>Biller Classification</span></a>
     <div class="nav-label">REPORTS & SETTINGS</div>
