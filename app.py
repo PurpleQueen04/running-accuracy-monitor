@@ -75,6 +75,35 @@ def dashboard():
     )
 
 
+@app.get("/running-accuracy")
+def running_accuracy():
+    current_year = datetime.now().year
+    year = request.args.get("year", current_year, type=int)
+    project_id = request.args.get("project_id", type=int)
+    db_status = "Not configured"
+    projects = []
+    rows = []
+    if engine:
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            db_status = "Connected"
+            projects = get_projects()
+            rows = get_monthly_rows(project_id, year)
+        except SQLAlchemyError:
+            db_status = "Connection error"
+    selected_project = next((p for p in projects if p["id"] == project_id), None)
+    return render_template(
+        "running_accuracy.html",
+        year=year,
+        project_id=project_id,
+        projects=projects,
+        selected_project=selected_project,
+        rows=rows,
+        db_status=db_status,
+    )
+
+
 @app.get("/health")
 def health():
     if not engine:
