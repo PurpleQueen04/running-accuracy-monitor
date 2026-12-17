@@ -15,7 +15,7 @@
     <div class="nav-label">WORKSPACE</div>
     <a class="nav-item {% if request.endpoint == 'dashboard' %}active{% endif %}" href="/">▦ <span>Dashboard</span></a>
     <a class="nav-item {% if request.endpoint == 'running_accuracy' %}active{% endif %}" href="{{ url_for('running_accuracy') }}">▤ <span>Running Accuracy</span></a>
-    <a class="nav-item disabled" href="#">▧ <span>Accuracy per Field</span></a>
+    <a class="nav-item {% if request.endpoint == "accuracy_per_field" %}active{% endif %}" href="{{ url_for('accuracy_per_field') }}">▧ <span>Accuracy per Field</span></a>
     <a class="nav-item disabled" href="#">◫ <span>Biller Classification</span></a>
     <div class="nav-label">REPORTS & SETTINGS</div>
     <a class="nav-item disabled" href="#">⌁ <span>Accuracy Trends</span></a>
