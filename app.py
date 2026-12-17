@@ -40,13 +40,45 @@ def get_monthly_rows(project_id, year):
     if not engine or project_id is None:
         return []
     query = """
-        SELECT report_month, billed_processed, audited, error_count,
-               external_accuracy, internal_accuracy
-        FROM monthly_metrics
-        WHERE report_year = :year AND project_id = :project_id
-        ORDER BY report_month
+        WITH month_keys AS (
+            SELECT report_month
+            FROM monthly_metrics
+            WHERE report_year = :year AND project_id = :project_id
+            UNION
+            SELECT EXTRACT(MONTH FROM work_date)::INTEGER AS report_month
+            FROM daily_accuracy
+            WHERE project_id = :project_id
+              AND EXTRACT(YEAR FROM work_date) = :year
+        )
+        SELECT k.report_month,
+               m.billed_processed,
+               m.audited,
+               m.error_count,
+               COALESCE((
+                   SELECT CASE WHEN SUM(d.audited) = 0 THEN NULL
+                               ELSE ((SUM(d.audited) - SUM(d.error_count)) / SUM(d.audited)) * 100 END
+                   FROM daily_accuracy d
+                   WHERE d.project_id = :project_id AND d.source_type = 'EXTERNAL'
+                     AND EXTRACT(YEAR FROM d.work_date) = :year
+                     AND EXTRACT(MONTH FROM d.work_date) = k.report_month
+               ), m.external_accuracy) AS external_accuracy,
+               COALESCE((
+                   SELECT CASE WHEN SUM(d.audited) = 0 THEN NULL
+                               ELSE ((SUM(d.audited) - SUM(d.error_count)) / SUM(d.audited)) * 100 END
+                   FROM daily_accuracy d
+                   WHERE d.project_id = :project_id AND d.source_type = 'INTERNAL'
+                     AND EXTRACT(YEAR FROM d.work_date) = :year
+                     AND EXTRACT(MONTH FROM d.work_date) = k.report_month
+               ), m.internal_accuracy) AS internal_accuracy
+        FROM month_keys k
+        LEFT JOIN monthly_metrics m
+          ON m.project_id = :project_id
+         AND m.report_year = :year
+         AND m.report_month = k.report_month
+        ORDER BY k.report_month
     """
-    with engine.connect() as conn:
+    with engine.begin() as conn:
+        ensure_daily_table(conn)
         return conn.execute(
             text(query), {"year": year, "project_id": project_id}
         ).mappings().all()
