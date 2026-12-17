@@ -6,7 +6,7 @@
   <span class="subtle-tag">{{ source_type }} WORKBOOK</span>
 </section>
 {% with messages = get_flashed_messages(with_categories=true) %}
-  {% for category, message in messages %}<div class="notice" style="margin-bottom:12px">{{ message }}</div>{% endfor %}
+  {% for category, message in messages %}<div class="notice notice-{{ category }}" style="margin-bottom:12px">{{ message }}</div>{% endfor %}
 {% endwith %}
 <section class="panel">
   <div class="panel-heading"><div><h2>Upload daily {{ source_type|title }} workbook</h2><p>Excel .xlsx · Maximum 10 MB · Up to 500 rows</p></div></div>
@@ -24,7 +24,7 @@
     <thead><tr><th>WORK DATE</th><th>PROJECT</th><th>BILLED PROCESSED</th><th>AUDITED</th><th>ERROR</th></tr></thead>
     <tbody>{% for row in preview %}<tr><td>{{ row.work_date }}</td><td>{{ row.project }}</td><td>{{ row.billed_processed }}</td><td>{{ row.audited }}</td><td>{{ row.error_count }}</td></tr>{% endfor %}</tbody>
   </table></div>
-  <form method="post" action="{{ url_for('confirm_daily_upload', source_type=source_type) }}" style="margin-top:16px">
+  <form method="post" action="{{ url_for('confirm_daily_upload', source_type=source_type) }}" class="upload-actions">
     <button class="primary-button" type="submit">Confirm Import</button>
     <a href="{{ url_for('daily_upload', source_type=source_type) }}" class="secondary-button">Cancel / Upload Another</a>
   </form>
