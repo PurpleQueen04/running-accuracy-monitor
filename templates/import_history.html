@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Import History · Running Accuracy Monitor{% endblock %}
+{% block content %}
+<section class="page-heading"><div><div class="eyebrow">SOURCE FILE MANAGEMENT</div><h1>Import History</h1><p>Latest daily Internal and External workbook imports.</p></div></section>
+<section class="panel"><div class="table-wrap"><table>
+<thead><tr><th>IMPORTED AT</th><th>SOURCE</th><th>FILE</th><th>ROWS READ</th><th>ROWS IMPORTED</th><th>STATUS</th></tr></thead>
+<tbody>{% for item in history %}<tr><td>{{ item.created_at }}</td><td>{{ item.source_type }}</td><td>{{ item.source_file }}</td><td>{{ item.rows_read }}</td><td>{{ item.rows_imported }}</td><td>{{ item.status }}</td></tr>{% else %}<tr><td colspan="6">No imports yet.</td></tr>{% endfor %}</tbody>
+</table></div></section>
+{% endblock %}
