@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Accuracy per Field · Running Accuracy Monitor{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div><div class="eyebrow">FIELD-LEVEL QUALITY</div><h1>Accuracy per Field</h1><p>Monthly field error counts and accuracy percentages by project.</p></div>
+  <form class="filters" method="get">
+    <label>PROJECT
+      <select name="project_id" onchange="this.form.submit()">
+        <option value="">Select a project</option>
+        {% for p in projects %}<option value="{{ p.id }}" {% if project_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>YEAR
+      <select name="year" onchange="this.form.submit()">
+        {% for y in range(2024, 2031) %}<option value="{{ y }}" {% if year == y %}selected{% endif %}>{{ y }}</option>{% endfor %}
+      </select>
+    </label>
+  </form>
+</section>
+{% if selected_project %}
+<section class="panel field-panel">
+  <div class="panel-heading"><div><h2>{{ selected_project.name }} · Field Error Counts</h2><p>Monthly number of errors recorded for each field · {{ year }}</p></div><span class="subtle-tag">ERROR COUNTS</span></div>
+  <div class="table-wrap"><table class="matrix-table">
+    <thead><tr><th>FIELD</th>{% for m in ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'] %}<th>{{ m }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for field in field_names %}<tr><td class="month">{{ field }}</td>
+      {% for month_num in range(1,13) %}{% set row = (rows | selectattr('field_name','equalto',field) | selectattr('report_month','equalto',month_num) | list | first) %}
+      <td>{% if row and row.error_count is not none %}{{ row.error_count }}{% else %}—{% endif %}</td>{% endfor %}
+    </tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+<section class="panel field-panel">
+  <div class="panel-heading"><div><h2>{{ selected_project.name }} · Field Accuracy</h2><p>Monthly accuracy percentage per field · {{ year }}</p></div><span class="subtle-tag">ACCURACY %</span></div>
+  <div class="table-wrap"><table class="matrix-table">
+    <thead><tr><th>FIELD</th>{% for m in ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'] %}<th>{{ m }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for field in field_names %}<tr><td class="month">{{ field }}</td>
+      {% for month_num in range(1,13) %}{% set row = (rows | selectattr('field_name','equalto',field) | selectattr('report_month','equalto',month_num) | list | first) %}
+      <td>{% if row and row.accuracy_pct is not none %}{{ row.accuracy_pct }}%{% else %}—{% endif %}</td>{% endfor %}
+    </tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% if not rows %}<div class="empty-state"><strong>No field records for {{ selected_project.name }} in {{ year }}</strong><span>Import or enter field data to populate both matrices.</span></div>{% endif %}
+{% else %}
+<section class="panel"><div class="empty-state"><div class="empty-icon">⌕</div><strong>Select a project to view field accuracy</strong><span>Each project is displayed separately. Field counts and accuracy percentages are shown in separate tables.</span></div></section>
+{% endif %}
+<div class="notice"><strong>Data integrity:</strong> Both matrices show stored source values only. Error counts are not used to calculate accuracy percentages. Default field labels are Consignee, Shipper, Bill to, and Term; additional field names can appear when imported.</div>
+{% endblock %}
