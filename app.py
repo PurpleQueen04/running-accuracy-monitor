@@ -31,14 +31,15 @@ def get_projects():
 
 
 def get_monthly_rows(project_id, year):
-    if not engine:
+    # The monthly matrix is project-specific. Avoid combining multiple
+    # projects or accidentally displaying one project's row as "All Projects".
+    if not engine or project_id is None:
         return []
     query = """
         SELECT report_month, billed_processed, audited, error_count,
                external_accuracy, internal_accuracy
         FROM monthly_metrics
-        WHERE report_year = :year
-          AND (:project_id IS NULL OR project_id = :project_id)
+        WHERE report_year = :year AND project_id = :project_id
         ORDER BY report_month
     """
     with engine.connect() as conn:
