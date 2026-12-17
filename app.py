@@ -103,6 +103,49 @@ def running_accuracy():
         db_status=db_status,
     )
 
+ 
+@app.get("/accuracy-per-field")
+def accuracy_per_field():
+    current_year = datetime.now().year
+    year = request.args.get("year", current_year, type=int)
+    project_id = request.args.get("project_id", type=int)
+    db_status = "Not configured"
+    projects = []
+    rows = []
+    if engine:
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+                db_status = "Connected"
+                projects = get_projects()
+                if project_id is not None:
+                    rows = conn.execute(
+                        text("""
+                            SELECT report_month, field_name, audited_count,
+                                   error_count, accuracy_pct
+                            FROM field_accuracy
+                            WHERE project_id = :project_id AND report_year = :year
+                            ORDER BY field_name, report_month
+                        """),
+                        {"project_id": project_id, "year": year},
+                    ).mappings().all()
+        except SQLAlchemyError:
+            db_status = "Connection error"
+    selected_project = next((p for p in projects if p["id"] == project_id), None)
+    field_names = sorted({r["field_name"] for r in rows})
+    if not field_names:
+        field_names = ["Consignee", "Shipper", "Bill to", "Term"]
+    return render_template(
+        "accuracy_per_field.html",
+        year=year,
+        project_id=project_id,
+        projects=projects,
+        selected_project=selected_project,
+        rows=rows,
+        field_names=field_names,
+        db_status=db_status,
+    )
+
 
 @app.get("/health")
 def health():
