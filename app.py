@@ -282,6 +282,7 @@ def parse_daily_workbook(file_storage):
             raise ValueError(f"Unable to read ODS workbook: {exc}")
         if frame.empty:
             raise ValueError("Workbook has no worksheets or data")
+        frame = frame.astype(object).where(pd.notna(frame), None)
         headers = frame.iloc[0].tolist()
         data_rows = frame.iloc[1:].itertuples(index=False, name=None)
     else:
@@ -349,8 +350,8 @@ def daily_upload(source_type):
         upload = request.files.get("workbook")
         if not upload or not upload.filename:
             flash("Choose an .xlsx workbook first.", "error")
-        elif not upload.filename.lower().endswith(".xlsx"):
-            flash("Only .xlsx files are supported for now.", "error")
+        elif not upload.filename.lower().endswith((".xlsx", ".ods")):
+            flash("Only .xlsx and .ods files are supported.", "error")
         else:
             try:
                 rows = parse_daily_workbook(upload)
