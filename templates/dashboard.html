@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · Running Accuracy Monitor{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div><div class="eyebrow">OVERVIEW</div><h1>Dashboard</h1><p>Monthly billing accuracy performance across your projects.</p></div>
+  <form class="filters" method="get">
+    <label>PROJECT
+      <select name="project_id" onchange="this.form.submit()">
+        <option value="">All Projects</option>
+        {% for p in projects %}<option value="{{ p.id }}" {% if project_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>YEAR
+      <select name="year" onchange="this.form.submit()">
+        {% for y in range(2024, 2031) %}<option value="{{ y }}" {% if year == y %}selected{% endif %}>{{ y }}</option>{% endfor %}
+      </select>
+    </label>
+  </form>
+</section>
+
+<section class="stat-grid">
+  <article class="stat-card"><div class="stat-label">BILLED PROCESSED</div><div class="stat-value">—</div><div class="stat-note">No monthly data yet</div></article>
+  <article class="stat-card"><div class="stat-label">AUDITED</div><div class="stat-value">—</div><div class="stat-note">No monthly data yet</div></article>
+  <article class="stat-card"><div class="stat-label">ERROR</div><div class="stat-value">—</div><div class="stat-note">No monthly data yet</div></article>
+  <article class="stat-card accent-card"><div class="stat-label">EXTERNAL ACCURACY</div><div class="stat-value">—</div><div class="stat-note">Awaiting source data</div></article>
+  <article class="stat-card accent-card"><div class="stat-label">INTERNAL ACCURACY</div><div class="stat-value">—</div><div class="stat-note">Awaiting source data</div></article>
+</section>
+
+<section class="panel">
+  <div class="panel-heading"><div><h2>Monthly Running Accuracy</h2><p>January – December {{ year }}</p></div><span class="subtle-tag">PROJECT SUMMARY</span></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>MONTH</th><th>BILLED PROCESSED</th><th>AUDITED</th><th>ERROR</th><th>EXTERNAL ACCURACY</th><th>INTERNAL ACCURACY</th></tr></thead>
+      <tbody>
+      {% set months = ['January','February','March','April','May','June','July','August','September','October','November','December'] %}
+      {% for m in range(1,13) %}
+        {% set row = (rows | selectattr('report_month', 'equalto', m) | list | first) %}
+        <tr><td class="month">{{ months[m-1] }}</td>
+          <td>{{ row.billed_processed if row and row.billed_processed is not none else '—' }}</td>
+          <td>{{ row.audited if row and row.audited is not none else '—' }}</td>
+          <td>{{ row.error_count if row and row.error_count is not none else '—' }}</td>
+          <td>{% if row and row.external_accuracy is not none %}{{ row.external_accuracy }}%{% else %}—{% endif %}</td>
+          <td>{% if row and row.internal_accuracy is not none %}{{ row.internal_accuracy }}%{% else %}—{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if not rows %}<div class="empty-state"><div class="empty-icon">▤</div><strong>No records for {{ year }}</strong><span>Upload your source workbook or enter monthly figures to begin.</span></div>{% endif %}
+</section>
+<div class="notice"><strong>Data integrity:</strong> Blank values mean no source data has been imported. No sample figures or assumed internal accuracy calculations are displayed.</div>
+{% endblock %}
