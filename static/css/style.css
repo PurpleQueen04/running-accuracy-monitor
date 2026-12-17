@@ -27,3 +27,6 @@
 .notice-success{background:#eefaf5;border-color:#ccefe0;color:#267653}
 .notice-error{background:#fff2f1;border-color:#f5d3d0;color:#a33f38}
 @media(max-width:760px){.upload-form{padding-left:14px;padding-right:14px}.upload-form input[type=file]{max-width:100%}.primary-button,.secondary-button{min-height:40px}}
+
+.upload-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:0 20px}
+@media(max-width:760px){.upload-actions{padding:0 14px}}
