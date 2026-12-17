@@ -20,7 +20,9 @@
     <div class="nav-label">REPORTS & SETTINGS</div>
     <a class="nav-item disabled" href="#">⌁ <span>Accuracy Trends</span></a>
     <a class="nav-item disabled" href="#">▣ <span>Monthly Reports</span></a>
-    <a class="nav-item disabled" href="#">⇧ <span>Source File Management</span></a>
+    <a class="nav-item {% if request.endpoint == 'daily_upload' and request.view_args.source_type == 'INTERNAL' %}active{% endif %}" href="{{ url_for('daily_upload', source_type='INTERNAL') }}">⇧ <span>Upload Internal</span></a>
+    <a class="nav-item {% if request.endpoint == 'daily_upload' and request.view_args.source_type == 'EXTERNAL' %}active{% endif %}" href="{{ url_for('daily_upload', source_type='EXTERNAL') }}">⇧ <span>Upload External</span></a>
+    <a class="nav-item {% if request.endpoint == 'daily_import_history' %}active{% endif %}" href="{{ url_for('daily_import_history') }}">◷ <span>Import History</span></a>
     <a class="nav-item disabled" href="#">⚙ <span>Project Management</span></a>
     <div class="sidebar-footer"><span class="status-dot"></span> Standalone workspace</div>
   </aside>
