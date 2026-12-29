@@ -331,12 +331,14 @@ def parse_work_date(value):
     raise ValueError(f"Unrecognized DATE: {raw}")
 
 
-def parse_number(value, label):
+def parse_number(value, label, non_numeric_as_blank=False):
     if value is None or str(value).strip() == "":
         return None
     try:
         number = float(str(value).replace(",", "").replace("%", "").strip())
     except (TypeError, ValueError):
+        if non_numeric_as_blank:
+            return None
         raise ValueError(f"{label} must be numeric")
     if number < 0:
         raise ValueError(f"{label} cannot be negative")
@@ -440,7 +442,9 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
             parsed.append({
                 "biller_name":biller[:120],"display_name":display_name[:120],
                 "project":selected_project,"work_date":parse_work_date(value_at(row,date_i)),
-                "billed_processed":parse_number(value_at(row,billed_i),"BILLS PROCESSED"),
+                "billed_processed":parse_number(
+                    value_at(row,billed_i),"BILLS PROCESSED",non_numeric_as_blank=True
+                ),
                 "audited":parse_number(value_at(row,audited_i),"AUDITED"),
                 "error_count":parse_number(value_at(row,error_i),"ERROR"),
                 "accuracy_pct":accuracy,"source_details":details,"row_number":row_no,
