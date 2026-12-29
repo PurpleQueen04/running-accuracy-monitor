@@ -73,7 +73,7 @@ def get_monthly_rows(project_id, year, site=None):
                    ) IS NOT NULL THEN audited ELSE 0 END) AS accuracy_woc_weight
             FROM daily_biller_accuracy
             WHERE project_id = :project_id
-              AND (:site IS NULL OR site = :site)
+              AND (CAST(:site AS VARCHAR) IS NULL OR site = CAST(:site AS VARCHAR))
               AND EXTRACT(YEAR FROM work_date) = :year
             GROUP BY project_id, source_type, work_date
         ),
@@ -92,7 +92,7 @@ def get_monthly_rows(project_id, year, site=None):
                    NULL::NUMERIC AS accuracy_woc_weight
             FROM daily_accuracy d
             WHERE d.project_id = :project_id
-              AND (:site IS NULL OR d.site = :site)
+              AND (CAST(:site AS VARCHAR) IS NULL OR d.site = CAST(:site AS VARCHAR))
               AND EXTRACT(YEAR FROM d.work_date) = :year
               AND NOT EXISTS (
                   SELECT 1 FROM daily_biller_totals b
@@ -104,7 +104,7 @@ def get_monthly_rows(project_id, year, site=None):
         month_keys AS (
             SELECT report_month
             FROM monthly_metrics
-            WHERE report_year = :year AND project_id = :project_id AND :site IS NULL
+            WHERE report_year = :year AND project_id = :project_id AND CAST(:site AS VARCHAR) IS NULL
             UNION
             SELECT EXTRACT(MONTH FROM work_date)::INTEGER
             FROM daily_source_totals
@@ -151,7 +151,7 @@ def get_monthly_rows(project_id, year, site=None):
                    FROM daily_biller_accuracy db
                    CROSS JOIN LATERAL jsonb_each(db.source_details) AS kv(key, value)
                    WHERE db.project_id = :project_id
-                     AND (:site IS NULL OR db.site = :site)
+                     AND (CAST(:site AS VARCHAR) IS NULL OR db.site = CAST(:site AS VARCHAR))
                      AND db.source_type = 'EXTERNAL'
                      AND EXTRACT(YEAR FROM db.work_date) = :year
                      AND EXTRACT(MONTH FROM db.work_date) = k.report_month
@@ -183,7 +183,7 @@ def get_monthly_rows(project_id, year, site=None):
           ON m.project_id = :project_id
          AND m.report_year = :year
          AND m.report_month = k.report_month
-         AND :site IS NULL
+         AND CAST(:site AS VARCHAR) IS NULL
         ORDER BY k.report_month
     """
     with engine.begin() as conn:
@@ -290,7 +290,7 @@ def accuracy_per_field():
                                     SUM(audited) AS audited_total
                                 FROM daily_biller_accuracy
                                 WHERE project_id = :project_id
-                                  AND (:site IS NULL OR site = :site)
+                                  AND (CAST(:site AS VARCHAR) IS NULL OR site = CAST(:site AS VARCHAR))
                                   AND source_type = 'EXTERNAL'
                                   AND EXTRACT(YEAR FROM work_date) = :year
                                 GROUP BY EXTRACT(MONTH FROM work_date)
@@ -312,7 +312,7 @@ def accuracy_per_field():
                                 FROM daily_biller_accuracy d
                                 CROSS JOIN LATERAL jsonb_each(d.source_details) AS kv(key, value)
                                 WHERE d.project_id = :project_id
-                                  AND (:site IS NULL OR d.site = :site)
+                                  AND (CAST(:site AS VARCHAR) IS NULL OR d.site = CAST(:site AS VARCHAR))
                                   AND d.source_type = 'EXTERNAL'
                                   AND EXTRACT(YEAR FROM d.work_date) = :year
                                   AND regexp_replace(lower(kv.key), '[^a-z0-9]', '', 'g') ~ '^(zb|zc)[0-9]+'
