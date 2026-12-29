@@ -4,6 +4,8 @@ import json
 import re
 import secrets
 from io import BytesIO
+import zipfile
+import xml.etree.ElementTree as ET
 from flask import Flask, render_template, request, session, redirect, url_for, flash
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -425,6 +427,71 @@ def parse_number(value, label, non_numeric_as_blank=False):
     return number
 
 
+def read_ods_stream(raw):
+    """Read the first ODS sheet row-by-row to avoid loading a full Pandas frame."""
+    table_ns = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+    office_ns = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
+    text_ns = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
+    row_tag = table_ns + "table-row"
+    table_tag = table_ns + "table"
+    cell_tags = {table_ns + "table-cell", table_ns + "covered-table-cell"}
+
+    def rows():
+        try:
+            archive = zipfile.ZipFile(BytesIO(raw))
+            stream = archive.open("content.xml")
+            try:
+                in_first_table = False
+                found_table = False
+                for event, elem in ET.iterparse(stream, events=("start", "end")):
+                    if event == "start" and elem.tag == table_tag and not found_table:
+                        in_first_table = True
+                        found_table = True
+                        continue
+                    if event == "end" and elem.tag == row_tag and in_first_table:
+                        values = []
+                        for cell in list(elem):
+                            if cell.tag not in cell_tags:
+                                continue
+                            repeat = int(cell.get(table_ns + "number-columns-repeated", "1") or "1")
+                            repeat = max(1, min(repeat, 1000))
+                            value_type = cell.get(office_ns + "value-type", "")
+                            value = cell.get(office_ns + "value")
+                            if value_type in ("float", "currency", "percentage") and value is not None:
+                                try:
+                                    number = float(value)
+                                    value = int(number) if number.is_integer() else number
+                                except ValueError:
+                                    pass
+                            elif value_type == "boolean":
+                                value = cell.get(office_ns + "boolean-value") == "true"
+                            elif value_type == "date":
+                                value = cell.get(office_ns + "date-value") or value
+                            elif value_type in ("string", "") or value is None:
+                                paragraphs = []
+                                for paragraph in cell.iter(text_ns + "p"):
+                                    paragraphs.append("".join(paragraph.itertext()))
+                                text_value = "\n".join(paragraphs).strip()
+                                value = text_value if text_value else value
+                            values.extend([value] * repeat)
+                        yield values
+                        elem.clear()
+                    elif event == "end" and elem.tag == table_tag and in_first_table:
+                        break
+            finally:
+                stream.close()
+                archive.close()
+        except (zipfile.BadZipFile, KeyError, ET.ParseError, ValueError) as exc:
+            raise ValueError(f"Unable to read ODS workbook: {exc}")
+
+    iterator = rows()
+    try:
+        headers = next(iterator)
+    except StopIteration:
+        raise ValueError("Workbook has no worksheets or data")
+    return headers, iterator
+
+
 def read_workbook_rows(file_storage):
     filename = (file_storage.filename or "").lower()
     raw = file_storage.read()
@@ -439,17 +506,7 @@ def read_workbook_rows(file_storage):
         rows = list(iterator)
         wb.close()
     elif filename.endswith(".ods"):
-        try:
-            import pandas as pd
-            frame = pd.read_excel(BytesIO(raw), engine="odf", header=None)
-        except ImportError:
-            raise ValueError("ODS support is not installed. Please contact the administrator.")
-        except Exception as exc:
-            raise ValueError(f"Unable to read ODS workbook: {exc}")
-        if frame.empty:
-            raise ValueError("Workbook has no worksheets or data")
-        frame = frame.astype(object).where(pd.notna(frame), None)
-        headers, rows = frame.iloc[0].tolist(), frame.iloc[1:].itertuples(index=False, name=None)
+        headers, rows = read_ods_stream(raw)
     else:
         raise ValueError("Only .xlsx and .ods files are supported.")
     if not headers:
