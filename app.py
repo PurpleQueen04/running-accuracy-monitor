@@ -983,7 +983,7 @@ def accuracy_trends():
                 value=monthly.get(int(project["id"]),{}).get(m,{}).get(source,{}).get(metric)
                 if value is not None:
                     x=65+(m-1)*60
-                    y=270-(max(80,min(100,value))-80)*11.25
+                    y=270-(max(70,min(100,value))-70)*(200/30)
                     points.append(f"{x:.1f},{y:.1f}")
                     markers.append({"x":f"{x:.1f}","y":f"{y:.1f}","value":f"{value:.2f}","month":month_labels[m-1]})
             if points:
