@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Initial Admin Setup · Running Accuracy Monitor{% endblock %}
+{% block content %}
+<section class="auth-wrap"><div class="auth-card"><div class="eyebrow">FIRST-TIME SETUP</div><h1>Create Admin Account</h1><p>This one-time setup closes after the first account is created.</p>
+{% with messages = get_flashed_messages(with_categories=true) %}{% for category,message in messages %}<div class="notice notice-{{ category }}">{{ message }}</div>{% endfor %}{% endwith %}
+<form method="post" class="auth-form"><label>FULL NAME<input name="full_name" autocomplete="name" required></label><label>USERNAME<input name="username" autocomplete="username" required></label><label>PASSWORD<input type="password" name="password" minlength="10" autocomplete="new-password" required></label><label>CONFIRM PASSWORD<input type="password" name="confirm_password" minlength="10" autocomplete="new-password" required></label><button class="primary-button" type="submit">Create first Admin</button></form>
+</div></section>
+{% endblock %}

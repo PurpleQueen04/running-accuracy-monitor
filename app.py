@@ -6,7 +6,9 @@ import secrets
 from io import BytesIO
 import zipfile
 import xml.etree.ElementTree as ET
-from flask import Flask, render_template, request, session, redirect, url_for, flash
+from flask import Flask, render_template, request, session, redirect, url_for, flash, abort, g
+from functools import wraps
+from werkzeug.security import generate_password_hash, check_password_hash
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from dotenv import load_dotenv
@@ -27,6 +29,247 @@ if DATABASE_URL:
     elif DATABASE_URL.startswith("postgresql://"):
         DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
     engine = create_engine(DATABASE_URL, pool_pre_ping=True, pool_recycle=300)
+
+
+
+def ensure_auth_tables(conn):
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS app_users (
+            id BIGSERIAL PRIMARY KEY, username VARCHAR(80) NOT NULL UNIQUE,
+            full_name VARCHAR(160) NOT NULL, password_hash TEXT NOT NULL,
+            role VARCHAR(10) NOT NULL CHECK (role IN ('admin','qc')),
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    """))
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS user_project_assignments (
+            user_id BIGINT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+            project_id BIGINT NOT NULL REFERENCES projects(id),
+            PRIMARY KEY (user_id, project_id)
+        )
+    """))
+
+
+def current_user():
+    if not engine or not session.get("user_id"):
+        return None
+    with engine.begin() as conn:
+        ensure_auth_tables(conn)
+        return conn.execute(text("SELECT id,username,full_name,role,is_active FROM app_users WHERE id=:id"),
+                             {"id":session["user_id"]}).mappings().first()
+
+
+def get_accessible_projects(user=None):
+    user = user or getattr(g, "user", None)
+    if not user:
+        return []
+    if user["role"] == "admin":
+        return get_projects()
+    with engine.begin() as conn:
+        ensure_auth_tables(conn)
+        return conn.execute(text("""
+            SELECT p.id,p.name FROM projects p
+            JOIN user_project_assignments a ON a.project_id=p.id
+            WHERE a.user_id=:uid AND p.is_active=TRUE ORDER BY p.name
+        """), {"uid":user["id"]}).mappings().all()
+
+
+def project_is_accessible(project_id):
+    return project_id is not None and any(int(p["id"]) == int(project_id) for p in get_accessible_projects())
+
+
+@app.before_request
+def enforce_login():
+    if request.endpoint in ("health","login","setup","logout","static") or not engine:
+        return
+    user = current_user()
+    if not user or not user["is_active"]:
+        session.clear()
+        with engine.begin() as conn:
+            ensure_auth_tables(conn)
+            exists = conn.execute(text("SELECT EXISTS(SELECT 1 FROM app_users)")).scalar_one()
+        return redirect(url_for("login" if exists else "setup", next=request.path))
+    g.user = user
+
+
+@app.context_processor
+def account_context():
+    return {"current_account":getattr(g,"user",None)}
+
+
+def admin_required(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        if not getattr(g,"user",None) or g.user["role"] != "admin":
+            abort(403)
+        return fn(*args, **kwargs)
+    return wrapped
+
+
+@app.route("/setup", methods=["GET","POST"])
+def setup():
+    if not engine:
+        return "Database is not configured",503
+    with engine.begin() as conn:
+        ensure_auth_tables(conn)
+        exists=conn.execute(text("SELECT EXISTS(SELECT 1 FROM app_users)")).scalar_one()
+    if exists:
+        return redirect(url_for("login"))
+    if request.method=="POST":
+        username=(request.form.get("username") or "").strip().lower()
+        full_name=(request.form.get("full_name") or "").strip()
+        password=request.form.get("password") or ""
+        confirm=request.form.get("confirm_password") or ""
+        if not username or not full_name or len(password)<10 or password!=confirm:
+            flash("Enter your name and username. Password must be at least 10 characters and match.","error")
+        else:
+            try:
+                with engine.begin() as conn:
+                    ensure_auth_tables(conn)
+                    conn.execute(text("SELECT pg_advisory_xact_lock(82461729)"))
+                    if not conn.execute(text("SELECT EXISTS(SELECT 1 FROM app_users)")).scalar_one():
+                        conn.execute(text("INSERT INTO app_users(username,full_name,password_hash,role) VALUES (:u,:n,:p,'admin')"),
+                                     {"u":username,"n":full_name,"p":generate_password_hash(password)})
+                        flash("First Admin account created. Please log in.","success")
+                return redirect(url_for("login"))
+            except SQLAlchemyError:
+                flash("Unable to create the first Admin account. Check the username and try again.","error")
+    return render_template("setup.html",db_status="Connected")
+
+
+@app.route("/login", methods=["GET","POST"])
+def login():
+    if not engine:
+        return "Database is not configured",503
+    with engine.begin() as conn:
+        ensure_auth_tables(conn)
+        exists=conn.execute(text("SELECT EXISTS(SELECT 1 FROM app_users)")).scalar_one()
+    if not exists:
+        return redirect(url_for("setup"))
+    if request.method=="POST":
+        username=(request.form.get("username") or "").strip().lower()
+        password=request.form.get("password") or ""
+        with engine.connect() as conn:
+            user=conn.execute(text("SELECT id,password_hash,is_active FROM app_users WHERE username=:u"),
+                              {"u":username}).mappings().first()
+        if user and user["is_active"] and check_password_hash(user["password_hash"],password):
+            session.clear()
+            session["user_id"]=user["id"]
+            return redirect(url_for("dashboard"))
+        flash("Invalid username or password, or account is inactive.","error")
+    return render_template("login.html",db_status="Connected")
+
+
+@app.get("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+@app.route("/accounts", methods=["GET","POST"])
+@admin_required
+def accounts():
+    if request.method=="POST":
+        username=(request.form.get("username") or "").strip().lower()
+        full_name=(request.form.get("full_name") or "").strip()
+        role=(request.form.get("role") or "qc").strip().lower()
+        password=request.form.get("password") or ""
+        project_ids=sorted({int(x) for x in request.form.getlist("project_ids") if x.isdigit()})
+        if not username or not full_name or role not in ("admin","qc") or len(password)<10:
+            flash("Complete the account details. Password must be at least 10 characters.","error")
+        elif role=="admin" and project_ids:
+            flash("Admin accounts automatically access all active projects.","error")
+        else:
+            try:
+                with engine.begin() as conn:
+                    ensure_auth_tables(conn)
+                    valid=conn.execute(text("SELECT id FROM projects WHERE is_active=TRUE AND id=ANY(:ids)"),
+                                       {"ids":project_ids}).scalars().all() if project_ids else []
+                    if len(valid)!=len(project_ids):
+                        raise ValueError("One or more selected projects are invalid.")
+                    uid=conn.execute(text("INSERT INTO app_users(username,full_name,password_hash,role) VALUES (:u,:n,:p,:r) RETURNING id"),
+                                     {"u":username,"n":full_name,"p":generate_password_hash(password),"r":role}).scalar_one()
+                    if role=="qc":
+                        for pid in project_ids:
+                            conn.execute(text("INSERT INTO user_project_assignments(user_id,project_id) VALUES (:u,:p)"),{"u":uid,"p":pid})
+                flash("Account created.","success")
+            except ValueError as exc:
+                flash(str(exc),"error")
+            except SQLAlchemyError:
+                flash("Could not create account. Username must be unique.","error")
+    with engine.begin() as conn:
+        ensure_auth_tables(conn)
+        users=conn.execute(text("""
+            SELECT u.id,u.username,u.full_name,u.role,u.is_active,
+              COALESCE(array_agg(p.id) FILTER (WHERE p.id IS NOT NULL),ARRAY[]::BIGINT[]) AS project_ids
+            FROM app_users u LEFT JOIN user_project_assignments a ON a.user_id=u.id
+            LEFT JOIN projects p ON p.id=a.project_id GROUP BY u.id ORDER BY u.created_at
+        """)).mappings().all()
+    return render_template("accounts.html",users=users,projects=get_projects(),db_status="Connected")
+
+
+@app.post("/accounts/<int:user_id>/update")
+@admin_required
+def update_account(user_id):
+    full_name=(request.form.get("full_name") or "").strip()
+    role=(request.form.get("role") or "qc").strip().lower()
+    password=request.form.get("password") or ""
+    project_ids=sorted({int(x) for x in request.form.getlist("project_ids") if x.isdigit()})
+    if not full_name or role not in ("admin","qc") or (password and len(password)<10) or (role=="admin" and project_ids):
+        flash("Invalid account details or assignments.","error")
+        return redirect(url_for("accounts"))
+    try:
+        with engine.begin() as conn:
+            ensure_auth_tables(conn)
+            target=conn.execute(text("SELECT id,role,is_active FROM app_users WHERE id=:id FOR UPDATE"),{"id":user_id}).mappings().first()
+            if not target:
+                abort(404)
+            if target["role"]=="admin" and role!="admin" and target["is_active"]:
+                count=conn.execute(text("SELECT COUNT(*) FROM app_users WHERE role='admin' AND is_active=TRUE")).scalar_one()
+                if count<=1:
+                    raise ValueError("Cannot change the last active Admin account.")
+            valid=conn.execute(text("SELECT id FROM projects WHERE is_active=TRUE AND id=ANY(:ids)"),{"ids":project_ids}).scalars().all() if project_ids else []
+            if len(valid)!=len(project_ids):
+                raise ValueError("One or more selected projects are invalid.")
+            conn.execute(text("""
+                UPDATE app_users SET full_name=:n,role=:r,
+                password_hash=CASE WHEN :has_password THEN :hash ELSE password_hash END,
+                updated_at=NOW() WHERE id=:id
+            """),{"n":full_name,"r":role,"has_password":bool(password),
+                  "hash":generate_password_hash(password) if password else None,"id":user_id})
+            conn.execute(text("DELETE FROM user_project_assignments WHERE user_id=:id"),{"id":user_id})
+            if role=="qc":
+                for pid in project_ids:
+                    conn.execute(text("INSERT INTO user_project_assignments(user_id,project_id) VALUES (:u,:p)"),{"u":user_id,"p":pid})
+        flash("Account updated. Blank password keeps the current password.","success")
+    except ValueError as exc:
+        flash(str(exc),"error")
+    except SQLAlchemyError:
+        flash("Unable to update this account.","error")
+    return redirect(url_for("accounts"))
+
+
+@app.post("/accounts/<int:user_id>/deactivate")
+@admin_required
+def deactivate_account(user_id):
+    if user_id==g.user["id"]:
+        flash("You cannot deactivate your own account.","error")
+        return redirect(url_for("accounts"))
+    with engine.begin() as conn:
+        ensure_auth_tables(conn)
+        target=conn.execute(text("SELECT role,is_active FROM app_users WHERE id=:id FOR UPDATE"),{"id":user_id}).mappings().first()
+        if not target:
+            abort(404)
+        if target["role"]=="admin" and target["is_active"]:
+            count=conn.execute(text("SELECT COUNT(*) FROM app_users WHERE role='admin' AND is_active=TRUE")).scalar_one()
+            if count<=1:
+                flash("Cannot deactivate the last active Admin account.","error")
+                return redirect(url_for("accounts"))
+        conn.execute(text("UPDATE app_users SET is_active=FALSE,updated_at=NOW() WHERE id=:id"),{"id":user_id})
+    flash("Account deactivated. Existing imported records are preserved.","success")
+    return redirect(url_for("accounts"))
 
 
 def get_projects():
@@ -251,7 +494,9 @@ def dashboard():
             with engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
             db_status = "Connected"
-            projects = get_projects()
+            projects = get_accessible_projects()
+            if project_id is not None and not project_is_accessible(project_id):
+                abort(403)
             selected_project = next((p for p in projects if p["id"] == project_id), None)
             if selected_project:
                 selected_rows = get_monthly_rows(project_id, year, site)
@@ -371,7 +616,9 @@ def running_accuracy():
             with engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
             db_status = "Connected"
-            projects = get_projects()
+            projects = get_accessible_projects()
+            if project_id is not None and not project_is_accessible(project_id):
+                abort(403)
             rows = get_monthly_rows(project_id, year, site)
         except SQLAlchemyError:
             db_status = "Connection error"
@@ -406,7 +653,9 @@ def accuracy_per_field():
                 ensure_daily_table(conn)
                 conn.execute(text("SELECT 1"))
                 db_status = "Connected"
-                projects = get_projects()
+                projects = get_accessible_projects()
+                if project_id is not None and not project_is_accessible(project_id):
+                    abort(403)
                 if project_id is not None:
                     # Derive the field list from the individual ZB/ZC columns
                     # actually present in imported EXTERNAL source_details.
@@ -578,6 +827,7 @@ def ensure_daily_table(conn):
     conn.execute(text("""
         CREATE TABLE IF NOT EXISTS daily_import_history (
             id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT REFERENCES projects(id),
             source_type VARCHAR(10) NOT NULL CHECK (source_type IN ('INTERNAL','EXTERNAL')),
             source_file VARCHAR(255) NOT NULL,
             rows_read INTEGER NOT NULL DEFAULT 0,
@@ -587,6 +837,7 @@ def ensure_daily_table(conn):
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
     """))
+    conn.execute(text("ALTER TABLE daily_import_history ADD COLUMN IF NOT EXISTS project_id BIGINT REFERENCES projects(id)"))
 
 
 HEADER_ALIASES = {}
@@ -838,7 +1089,7 @@ def daily_upload(source_type):
     try:
         with engine.begin() as conn:
             ensure_daily_table(conn)
-            projects=conn.execute(text("SELECT id,name FROM projects WHERE is_active=TRUE ORDER BY name")).mappings().all()
+            projects=get_accessible_projects()
     except SQLAlchemyError:
         flash("Unable to connect to the database.","error")
         return render_template("daily_upload.html",source_type=source_type,db_status="Connection error",preview=None,projects=[])
@@ -859,7 +1110,7 @@ def daily_upload(source_type):
                     row["project_id"]=project["id"]
                 token=secrets.token_urlsafe(24)
                 PENDING_IMPORTS[token]={"source_type":source_type,"rows":rows,
-                    "filename":upload.filename[:255],"project_id":project["id"]}
+                    "filename":upload.filename[:255],"project_id":project["id"],"user_id":g.user["id"]}
                 session[f"daily_preview_token_{source_type}"]=token
                 flash(f"Validated {len(rows)} {source_type} biller record(s) for {project['name']}. Review before importing.","success")
             except Exception as exc:
@@ -880,7 +1131,7 @@ def confirm_daily_upload(source_type):
         return "Not found",404
     token=session.get(f"daily_preview_token_{source_type}")
     pending=PENDING_IMPORTS.get(token) if token else None
-    if not pending or pending["source_type"]!=source_type:
+    if not pending or pending["source_type"]!=source_type or pending.get("user_id")!=g.user["id"] or not project_is_accessible(pending.get("project_id")):
         flash("Preview expired. Please upload the workbook again.","error")
         return redirect(url_for("daily_upload",source_type=source_type))
     rows,filename=pending["rows"],pending["filename"]
@@ -907,10 +1158,10 @@ def confirm_daily_upload(source_type):
                     "source_file":filename})
             conn.execute(text("""
                 INSERT INTO daily_import_history
-                  (source_type,source_file,rows_read,rows_imported,status,notes)
-                VALUES (:source_type,:source_file,:rows_read,:rows_imported,'SUCCESS',
+                  (project_id,source_type,source_file,rows_read,rows_imported,status,notes)
+                VALUES (:project_id,:source_type,:source_file,:rows_read,:rows_imported,'SUCCESS',
                   'Stored exact source accuracy and individual workbook columns with conflict-safe biller/date upsert')
-            """),{"source_type":source_type,"source_file":filename,
+            """),{"project_id":pending["project_id"],"source_type":source_type,"source_file":filename,
                   "rows_read":len(rows),"rows_imported":len(rows)})
         PENDING_IMPORTS.pop(token,None)
         session.pop(f"daily_preview_token_{source_type}",None)
@@ -930,8 +1181,11 @@ def daily_import_history():
                 ensure_daily_table(conn)
                 history = conn.execute(text("""
                     SELECT source_type, source_file, rows_read, rows_imported, status, created_at
-                    FROM daily_import_history ORDER BY created_at DESC LIMIT 100
-                """)).mappings().all()
+                    FROM daily_import_history
+                    WHERE (:is_admin OR project_id = ANY(:project_ids))
+                    ORDER BY created_at DESC LIMIT 100
+                """), {"is_admin":g.user["role"]=="admin",
+                       "project_ids":[int(p["id"]) for p in get_accessible_projects()]}).mappings().all()
         except SQLAlchemyError:
             db_status = "Connection error"
     return render_template("import_history.html", history=history, db_status=db_status)
