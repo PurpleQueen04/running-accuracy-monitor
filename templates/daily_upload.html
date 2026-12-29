@@ -19,11 +19,11 @@
     <label for="workbook">Choose {{ source_type|title }} workbook</label>
     <input id="workbook" name="workbook" type="file" accept=".xlsx,.ods" required>
     {% if source_type == "INTERNAL" %}
-    <p class="notice">Required: DATE, USER/NAME, BILLS PROCESSED, AUDITED, ERROR, ACCURACY. Site, batch, classification, QC percentage, target, active status, and individual ZB/ZC columns are retained.</p>
+    <p class="notice">Columns: DATE, USER/NAME, BILLS PROCESSED, AUDITED, ERROR, ACCURACY. Blank numeric values are imported as blank; Site, batch, classification, QC percentage, target, active status, and individual ZB/ZC columns are retained.</p>
     {% else %}
-    <p class="notice">Required: DATE, USER/NAME, BILLS PROCESSED, AUDITED, ERROR, PER AUDITED ACCURACY. Individual error columns are retained; FIELDS, ERROR CATEGORY, and ROOT CAUSE are excluded.</p>
+    <p class="notice">Columns: DATE, USER/NAME, BILLS PROCESSED, AUDITED, ERROR, PER AUDITED ACCURACY. Blank numeric values are imported as blank; individual error columns are retained; FIELDS, ERROR CATEGORY, and ROOT CAUSE are excluded.</p>
     {% endif %}
-    <button class="primary-button" type="submit">Validate & Preview</button>
+    <button class="primary-button" type="submit">Preview Data</button>
   </form>
 </section>
 {% if preview %}
@@ -31,7 +31,7 @@
   <div class="panel-heading"><div><h2>Import preview</h2><p>{{ filename }} · {{ preview_count }} biller row(s) · showing up to 25 rows</p></div><span class="subtle-tag">READY TO CONFIRM</span></div>
   <div class="table-wrap"><table>
     <thead><tr><th>WORK DATE</th><th>BILLER</th><th>PROJECT</th><th>BILLED PROCESSED</th><th>AUDITED</th><th>ERROR</th><th>SOURCE ACCURACY</th></tr></thead>
-    <tbody>{% for row in preview %}<tr><td>{{ row.work_date }}</td><td>{{ row.biller_name }}</td><td>{{ row.project }}</td><td>{{ row.billed_processed }}</td><td>{{ row.audited }}</td><td>{{ row.error_count }}</td><td>{{ row.accuracy_pct }}%</td></tr>{% endfor %}</tbody>
+    <tbody>{% for row in preview %}<tr><td>{{ row.work_date }}</td><td>{{ row.biller_name }}</td><td>{{ row.project }}</td><td>{{ row.billed_processed }}</td><td>{{ row.audited }}</td><td>{{ row.error_count }}</td><td>{% if row.accuracy_pct is not none %}{{ row.accuracy_pct }}%{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
   <form method="post" action="{{ url_for('confirm_daily_upload', source_type=source_type) }}" class="upload-actions">
     <button class="primary-button" type="submit">Confirm Import</button>
