@@ -151,6 +151,7 @@ def get_monthly_rows(project_id, year, site=None)
                    FROM daily_biller_accuracy db
                    CROSS JOIN LATERAL jsonb_each(db.source_details) AS kv(key, value)
                    WHERE db.project_id = :project_id
+                     AND (:site IS NULL OR db.site = :site)
                      AND db.source_type = 'EXTERNAL'
                      AND EXTRACT(YEAR FROM db.work_date) = :year
                      AND EXTRACT(MONTH FROM db.work_date) = k.report_month
@@ -348,6 +349,8 @@ def accuracy_per_field():
         "accuracy_per_field.html",
         year=year,
         project_id=project_id,
+        site=site,
+        sites=["Leyte", "Manila"],
         projects=projects,
         selected_project=selected_project,
         rows=rows,
@@ -389,6 +392,10 @@ def ensure_daily_table(conn):
             imported_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             UNIQUE (project_id, source_type, work_date, biller_name)
         )
+    """))
+    conn.execute(text("""
+        ALTER TABLE daily_biller_accuracy
+        ADD COLUMN IF NOT EXISTS source_details JSONB NOT NULL DEFAULT '{}'::jsonb
     """))
     conn.execute(text("""
         ALTER TABLE daily_accuracy ADD COLUMN IF NOT EXISTS site VARCHAR(20)
