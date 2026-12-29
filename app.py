@@ -1181,11 +1181,13 @@ def daily_import_history():
                 ensure_daily_table(conn)
                 history = conn.execute(text("""
                     SELECT source_type, source_file, rows_read, rows_imported, status, created_at
-                    FROM daily_import_history
-                    WHERE (:is_admin OR project_id = ANY(:project_ids))
+                    FROM daily_import_history h
+                    WHERE (:is_admin OR EXISTS (
+                        SELECT 1 FROM user_project_assignments a
+                        WHERE a.user_id=:user_id AND a.project_id=h.project_id
+                    ))
                     ORDER BY created_at DESC LIMIT 100
-                """), {"is_admin":g.user["role"]=="admin",
-                       "project_ids":[int(p["id"]) for p in get_accessible_projects()]}).mappings().all()
+                """), {"is_admin":g.user["role"]=="admin","user_id":g.user["id"]}).mappings().all()
         except SQLAlchemyError:
             db_status = "Connection error"
     return render_template("import_history.html", history=history, db_status=db_status)
