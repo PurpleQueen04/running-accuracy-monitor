@@ -755,7 +755,7 @@ def biller_classification():
             db_status = "Connection error"
 
     classification_rows = [
-        {"name": name, "values": monthly_averages.get(name, {})}
+        {"name": "Trainees" if name == "Trainee" else name, "values": monthly_averages.get(name, {})}
         for name in classification_names
     ]
     selected_project = next((p for p in projects if p["id"] == project_id), None)
