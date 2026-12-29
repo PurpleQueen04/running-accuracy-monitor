@@ -657,6 +657,225 @@ def running_accuracy():
 
  
 
+
+def build_monthly_report_data(project_id, site, year, month):
+    if not engine or not project_is_accessible(project_id):
+        abort(403)
+    with engine.begin() as conn:
+        ensure_daily_table(conn)
+        records = conn.execute(text("""
+            SELECT source_type, work_date, biller_name, billed_processed, audited,
+                   error_count, accuracy_pct, accuracy_woc_pct, source_details
+            FROM daily_biller_accuracy
+            WHERE project_id=:project_id
+              AND (CAST(:site AS VARCHAR) IS NULL OR site=CAST(:site AS VARCHAR))
+              AND EXTRACT(YEAR FROM work_date)=:year
+              AND EXTRACT(MONTH FROM work_date)=:month
+            ORDER BY work_date, source_type, biller_name
+        """), {"project_id":project_id,"site":site,"year":year,"month":month}).mappings().all()
+    daily = {}
+    field_errors = {}
+    totals = {
+        "billed_processed":0.0,"external_audited":0.0,"external_errors":0.0,
+        "internal_audited":0.0,"internal_errors":0.0,
+    }
+    weighted = {"internal":[0.0,0.0],"external_wc":[0.0,0.0],"external_woc":[0.0,0.0]}
+    excluded = {
+        "BILLER DISPLAY NAME","SITE","BILLER CLASSIFICATION","FIELDS","ERROR CATEGORY",
+        "ROOT CAUSE","DATE","USER","NAME","BILLS PROCESSED","AUDITED","ERROR",
+        "ACCURACY","PER AUDITED ACCURACY","PER AUDITED ACCURACY - WOC",
+    }
+    for rec in records:
+        day = rec["work_date"]
+        row = daily.setdefault(day, {
+            "date":day,"billed_processed":None,"external_audited":None,"external_errors":None,
+            "internal_audited":None,"internal_errors":None,
+            "internal_accuracy":None,"external_wc":None,"external_woc":None,
+            "_internal":[0.0,0.0],"_external_wc":[0.0,0.0],"_external_woc":[0.0,0.0],
+        })
+        source = rec["source_type"]
+        audited = float(rec["audited"] or 0)
+        error_count = float(rec["error_count"] or 0)
+        if source == "EXTERNAL":
+            for key, val in (("billed_processed",rec["billed_processed"]),("external_audited",rec["audited"]),("external_errors",rec["error_count"])):
+                if val is not None:
+                    row[key] = (row[key] or 0.0) + float(val)
+                    totals[{"billed_processed":"billed_processed","external_audited":"external_audited","external_errors":"external_errors"}[key]] += float(val)
+            if rec["accuracy_pct"] is not None and audited > 0:
+                row["_external_wc"][0] += float(rec["accuracy_pct"])*audited
+                row["_external_wc"][1] += audited
+                weighted["external_wc"][0] += float(rec["accuracy_pct"])*audited
+                weighted["external_wc"][1] += audited
+            if rec["accuracy_woc_pct"] is not None and audited > 0:
+                row["_external_woc"][0] += float(rec["accuracy_woc_pct"])*audited
+                row["_external_woc"][1] += audited
+                weighted["external_woc"][0] += float(rec["accuracy_woc_pct"])*audited
+                weighted["external_woc"][1] += audited
+            details = rec["source_details"] or {}
+            for key, value in details.items():
+                normalized = str(key).strip().upper()
+                if normalized in excluded or not re.search(r"[A-Z]", normalized):
+                    continue
+                try:
+                    number = float(str(value).replace(",","").strip())
+                    if number < 0:
+                        continue
+                except (TypeError,ValueError):
+                    continue
+                field_errors[key] = field_errors.get(key,0.0) + number
+        elif source == "INTERNAL":
+            for key, val in (("internal_audited",rec["audited"]),("internal_errors",rec["error_count"])):
+                if val is not None:
+                    row[key] = (row[key] or 0.0) + float(val)
+                    totals[key] += float(val)
+            if rec["accuracy_pct"] is not None and audited > 0:
+                row["_internal"][0] += float(rec["accuracy_pct"])*audited
+                row["_internal"][1] += audited
+                weighted["internal"][0] += float(rec["accuracy_pct"])*audited
+                weighted["internal"][1] += audited
+    def pct(pair):
+        return pair[0]/pair[1] if pair[1] else None
+    daily_rows=[]
+    for day,row in sorted(daily.items()):
+        row["internal_accuracy"]=pct(row.pop("_internal"))
+        row["external_wc"]=pct(row.pop("_external_wc"))
+        row["external_woc"]=pct(row.pop("_external_woc"))
+        daily_rows.append(row)
+    project = next((p for p in get_accessible_projects() if int(p["id"])==int(project_id)),None)
+    return {
+        "project":project["name"] if project else "Project",
+        "site":site or "All Sites","year":year,"month":month,
+        "daily_rows":daily_rows,"totals":totals,"field_errors":sorted(field_errors.items(),key=lambda x:(-x[1],x[0].lower())),
+        "internal_accuracy":pct(weighted["internal"]),
+        "external_wc":pct(weighted["external_wc"]),
+        "external_woc":pct(weighted["external_woc"]),
+    }
+
+
+@app.get("/monthly-reports")
+def monthly_reports():
+    current_year=datetime.now().year
+    year=request.args.get("year",current_year,type=int)
+    month=request.args.get("month",datetime.now().month,type=int)
+    project_id=request.args.get("project_id",type=int)
+    site=request.args.get("site") or None
+    if site not in (None,"Leyte","Manila"): site=None
+    projects=get_accessible_projects()
+    if project_id is not None and not project_is_accessible(project_id): abort(403)
+    report=None
+    db_status="Not configured"
+    if engine:
+        try:
+            with engine.connect() as conn: conn.execute(text("SELECT 1"))
+            db_status="Connected"
+            if project_id is not None:
+                report=build_monthly_report_data(project_id,site,year,month)
+        except SQLAlchemyError:
+            db_status="Connection error"
+    return render_template("monthly_reports.html",projects=projects,project_id=project_id,site=site,
+        year=year,month=month,sites=["Leyte","Manila"],report=report,db_status=db_status,
+        year_options=list(range(current_year-3,current_year+2)),
+        month_options=[{"number":i,"name":date(2000,i,1).strftime("%B")} for i in range(1,13)])
+
+
+@app.get("/monthly-reports/export/<format>")
+def monthly_reports_export(format):
+    if format not in ("xlsx","pdf"): abort(404)
+    project_id=request.args.get("project_id",type=int)
+    year=request.args.get("year",type=int)
+    month=request.args.get("month",type=int)
+    site=request.args.get("site") or None
+    if site not in (None,"Leyte","Manila"): site=None
+    if not project_id or not year or not month or month not in range(1,13):
+        abort(400)
+    report=build_monthly_report_data(project_id,site,year,month)
+    filename=f"Monthly_Report_{re.sub(r'[^A-Za-z0-9_-]+','_',report['project'])}_{year}_{month:02d}"
+    if format=="xlsx":
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, PatternFill, Alignment
+        from openpyxl.utils import get_column_letter
+        wb=Workbook()
+        ws=wb.active; ws.title="Monthly Summary"
+        ws.append(["MONTHLY PERFORMANCE REPORT"])
+        ws.append(["Project",report["project"],"Site",report["site"],"Period",f"{date(year,month,1).strftime('%B')} {year}"])
+        ws.append([])
+        ws.append(["Metric","Value"])
+        for label,key in [
+            ("Bills Processed","billed_processed"),("External Audited","external_audited"),
+            ("External Errors","external_errors"),("Internal Audited","internal_audited"),
+            ("Internal Errors","internal_errors"),("Internal Accuracy","internal_accuracy"),
+            ("External Accuracy - WC","external_wc"),("External Accuracy - WOC","external_woc")]:
+            value=report["totals"].get(key) if key in report["totals"] else report.get(key)
+            ws.append([label, value if value is not None else ""])
+        ws.append([])
+        ws.append(["DAILY BREAKDOWN"])
+        headers=["Date","Bills Processed (External)","Audited (External)","Errors (External)",
+                 "Audited (Internal)","Errors (Internal)","Internal Accuracy","External WC","External WOC"]
+        ws.append(headers)
+        for r in report["daily_rows"]:
+            ws.append([r["date"],r["billed_processed"],r["external_audited"],r["external_errors"],
+                r["internal_audited"],r["internal_errors"],r["internal_accuracy"],r["external_wc"],r["external_woc"]])
+        field=wb.create_sheet("External Field Errors")
+        field.append(["Field","Error Count"])
+        for name,count in report["field_errors"]: field.append([name,count])
+        for sheet in wb.worksheets:
+            sheet.freeze_panes="A5" if sheet==ws else "A2"
+            sheet.auto_filter.ref=sheet.dimensions
+            for cell in sheet[1]:
+                cell.font=Font(bold=True,color="FFFFFF")
+                cell.fill=PatternFill("solid",fgColor="17365D")
+            for col in sheet.columns:
+                width=min(34,max(12,max(len(str(c.value or "")) for c in col)+2))
+                sheet.column_dimensions[get_column_letter(col[0].column)].width=width
+            for row_cells in sheet.iter_rows():
+                for cell in row_cells:
+                    cell.alignment=Alignment(vertical="center")
+        for row in ws.iter_rows(min_row=5):
+            if row[0].value in ("Internal Accuracy","External Accuracy - WC","External Accuracy - WOC") and isinstance(row[1].value,(int,float)):
+                row[1].number_format='0.00"%"'
+        output=BytesIO(); wb.save(output); output.seek(0)
+        from flask import send_file
+        return send_file(output,as_attachment=True,download_name=filename+".xlsx",
+                         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import landscape, A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    output=BytesIO()
+    doc=SimpleDocTemplate(output,pagesize=landscape(A4),rightMargin=12*mm,leftMargin=12*mm,topMargin=12*mm,bottomMargin=12*mm)
+    styles=getSampleStyleSheet()
+    story=[Paragraph("Monthly Performance Report",styles["Title"]),
+           Paragraph(f"{report['project']} · {report['site']} · {date(year,month,1).strftime('%B %Y')}",styles["Normal"]),Spacer(1,8)]
+    def fmt(v): return f"{float(v):,.2f}%" if v is not None else "—"
+    summary_data=[["Metric","Value"],
+        ["Bills Processed",f"{report['totals']['billed_processed']:,.0f}"],
+        ["External Audited",f"{report['totals']['external_audited']:,.0f}"],
+        ["External Errors",f"{report['totals']['external_errors']:,.0f}"],
+        ["Internal Audited",f"{report['totals']['internal_audited']:,.0f}"],
+        ["Internal Errors",f"{report['totals']['internal_errors']:,.0f}"],
+        ["Internal Accuracy",fmt(report["internal_accuracy"])],
+        ["External Accuracy - WC",fmt(report["external_wc"])],
+        ["External Accuracy - WOC",fmt(report["external_woc"])]]
+    summary=Table(summary_data,colWidths=[65*mm,35*mm])
+    summary.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#17365D")),("TEXTCOLOR",(0,0),(-1,0),colors.white),("GRID",(0,0),(-1,-1),.3,colors.HexColor("#d8e0ea")),("PADDING",(0,0),(-1,-1),5)]))
+    story.extend([summary,Spacer(1,10),Paragraph("Daily Breakdown",styles["Heading2"])])
+    daily_data=[["Date","Bills Proc.","Ext. Audited","Ext. Errors","Int. Audited","Int. Errors","Internal","Ext. WC","Ext. WOC"]]
+    for r in report["daily_rows"]:
+        daily_data.append([r["date"].strftime("%b %d"),f"{r['billed_processed'] or 0:,.0f}",f"{r['external_audited'] or 0:,.0f}",
+            f"{r['external_errors'] or 0:,.0f}",f"{r['internal_audited'] or 0:,.0f}",f"{r['internal_errors'] or 0:,.0f}",
+            fmt(r["internal_accuracy"]),fmt(r["external_wc"]),fmt(r["external_woc"])])
+    daily=Table(daily_data,repeatRows=1)
+    daily.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0f7")),("GRID",(0,0),(-1,-1),.25,colors.HexColor("#d8e0ea")),("FONTSIZE",(0,0),(-1,-1),7),("PADDING",(0,0),(-1,-1),4)]))
+    story.extend([daily,Spacer(1,10),Paragraph("External Field Error Counts",styles["Heading2"])])
+    fields=[["Field","Error Count"]]+[[name,f"{count:,.0f}"] for name,count in report["field_errors"]]
+    ft=Table(fields,repeatRows=1,colWidths=[110*mm,35*mm])
+    ft.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0f7")),("GRID",(0,0),(-1,-1),.25,colors.HexColor("#d8e0ea")),("PADDING",(0,0),(-1,-1),4)]))
+    story.append(ft); doc.build(story); output.seek(0)
+    from flask import send_file
+    return send_file(output,as_attachment=True,download_name=filename+".pdf",mimetype="application/pdf")
+
+
 @app.get("/accuracy-trends")
 def accuracy_trends():
     current_year = datetime.now().year
