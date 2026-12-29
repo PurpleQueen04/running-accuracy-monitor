@@ -118,7 +118,7 @@ def get_monthly_rows(project_id, year):
                      AND EXTRACT(YEAR FROM db.work_date) = :year
                      AND EXTRACT(MONTH FROM db.work_date) = k.report_month
                      AND jsonb_typeof(kv.value) = 'number'
-                     AND regexp_replace(lower(kv.key), '[^a-z0-9]', '', 'g') IN ('disputes', 'dispute')
+                     AND regexp_replace(lower(kv.key), '[^a-z0-9]', '', 'g') = 'disputewoc'
                ) AS disputes,
                COALESCE((
                    SELECT CASE WHEN SUM(d.accuracy_weight) = 0 THEN NULL
