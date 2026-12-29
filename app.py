@@ -494,7 +494,9 @@ def dashboard():
             with engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
             db_status = "Connected"
-            projects = get_projects()
+            projects = get_accessible_projects()
+            if project_id is not None and not project_is_accessible(project_id):
+                abort(403)
             selected_project = next((p for p in projects if p["id"] == project_id), None)
             if selected_project:
                 selected_rows = get_monthly_rows(project_id, year, site)
@@ -614,7 +616,9 @@ def running_accuracy():
             with engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
             db_status = "Connected"
-            projects = get_projects()
+            projects = get_accessible_projects()
+            if project_id is not None and not project_is_accessible(project_id):
+                abort(403)
             rows = get_monthly_rows(project_id, year, site)
         except SQLAlchemyError:
             db_status = "Connection error"
@@ -649,7 +653,9 @@ def accuracy_per_field():
                 ensure_daily_table(conn)
                 conn.execute(text("SELECT 1"))
                 db_status = "Connected"
-                projects = get_projects()
+                projects = get_accessible_projects()
+            if project_id is not None and not project_is_accessible(project_id):
+                abort(403)
                 if project_id is not None:
                     # Derive the field list from the individual ZB/ZC columns
                     # actually present in imported EXTERNAL source_details.
@@ -821,6 +827,7 @@ def ensure_daily_table(conn):
     conn.execute(text("""
         CREATE TABLE IF NOT EXISTS daily_import_history (
             id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT REFERENCES projects(id),
             source_type VARCHAR(10) NOT NULL CHECK (source_type IN ('INTERNAL','EXTERNAL')),
             source_file VARCHAR(255) NOT NULL,
             rows_read INTEGER NOT NULL DEFAULT 0,
@@ -830,6 +837,7 @@ def ensure_daily_table(conn):
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
     """))
+    conn.execute(text("ALTER TABLE daily_import_history ADD COLUMN IF NOT EXISTS project_id BIGINT REFERENCES projects(id)"))
 
 
 HEADER_ALIASES = {}
@@ -1081,7 +1089,7 @@ def daily_upload(source_type):
     try:
         with engine.begin() as conn:
             ensure_daily_table(conn)
-            projects=conn.execute(text("SELECT id,name FROM projects WHERE is_active=TRUE ORDER BY name")).mappings().all()
+            projects=get_accessible_projects()
     except SQLAlchemyError:
         flash("Unable to connect to the database.","error")
         return render_template("daily_upload.html",source_type=source_type,db_status="Connection error",preview=None,projects=[])
@@ -1102,7 +1110,7 @@ def daily_upload(source_type):
                     row["project_id"]=project["id"]
                 token=secrets.token_urlsafe(24)
                 PENDING_IMPORTS[token]={"source_type":source_type,"rows":rows,
-                    "filename":upload.filename[:255],"project_id":project["id"]}
+                    "filename":upload.filename[:255],"project_id":project["id"],"user_id":g.user["id"]}
                 session[f"daily_preview_token_{source_type}"]=token
                 flash(f"Validated {len(rows)} {source_type} biller record(s) for {project['name']}. Review before importing.","success")
             except Exception as exc:
@@ -1123,7 +1131,7 @@ def confirm_daily_upload(source_type):
         return "Not found",404
     token=session.get(f"daily_preview_token_{source_type}")
     pending=PENDING_IMPORTS.get(token) if token else None
-    if not pending or pending["source_type"]!=source_type:
+    if not pending or pending["source_type"]!=source_type or pending.get("user_id")!=g.user["id"] or not project_is_accessible(pending.get("project_id")):
         flash("Preview expired. Please upload the workbook again.","error")
         return redirect(url_for("daily_upload",source_type=source_type))
     rows,filename=pending["rows"],pending["filename"]
@@ -1150,10 +1158,10 @@ def confirm_daily_upload(source_type):
                     "source_file":filename})
             conn.execute(text("""
                 INSERT INTO daily_import_history
-                  (source_type,source_file,rows_read,rows_imported,status,notes)
-                VALUES (:source_type,:source_file,:rows_read,:rows_imported,'SUCCESS',
+                  (project_id,source_type,source_file,rows_read,rows_imported,status,notes)
+                VALUES (:project_id,:source_type,:source_file,:rows_read,:rows_imported,'SUCCESS',
                   'Stored exact source accuracy and individual workbook columns with conflict-safe biller/date upsert')
-            """),{"source_type":source_type,"source_file":filename,
+            """),{"project_id":pending["project_id"],"source_type":source_type,"source_file":filename,
                   "rows_read":len(rows),"rows_imported":len(rows)})
         PENDING_IMPORTS.pop(token,None)
         session.pop(f"daily_preview_token_{source_type}",None)
@@ -1173,8 +1181,11 @@ def daily_import_history():
                 ensure_daily_table(conn)
                 history = conn.execute(text("""
                     SELECT source_type, source_file, rows_read, rows_imported, status, created_at
-                    FROM daily_import_history ORDER BY created_at DESC LIMIT 100
-                """)).mappings().all()
+                    FROM daily_import_history
+                    WHERE (:is_admin OR project_id = ANY(:project_ids))
+                    ORDER BY created_at DESC LIMIT 100
+                """), {"is_admin":g.user["role"]=="admin",
+                       "project_ids":[int(p["id"]) for p in get_accessible_projects()]}).mappings().all()
         except SQLAlchemyError:
             db_status = "Connection error"
     return render_template("import_history.html", history=history, db_status=db_status)
