@@ -296,7 +296,7 @@ def accuracy_per_field():
                                 WHERE d.project_id = :project_id
                                   AND d.source_type = 'EXTERNAL'
                                   AND EXTRACT(YEAR FROM d.work_date) = :year
-                                  AND regexp_replace(lower(kv.key), '[^a-z0-9]', '', 'g') ~ '^(zb|zc)[0-9]+$'
+                                  AND regexp_replace(lower(kv.key), '[^a-z0-9]', '', 'g') ~ '^(zb|zc)[0-9]+'
                                 GROUP BY EXTRACT(MONTH FROM d.work_date), kv.key
                             )
                             SELECT
