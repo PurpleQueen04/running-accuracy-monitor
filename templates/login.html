@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Sign in · Running Accuracy Monitor{% endblock %}
+{% block content %}
+<section class="auth-wrap"><div class="auth-card"><div class="eyebrow">SECURE WORKSPACE</div><h1>Sign in</h1><p>Use your Running Accuracy Monitor account.</p>
+{% with messages = get_flashed_messages(with_categories=true) %}{% for category,message in messages %}<div class="notice notice-{{ category }}">{{ message }}</div>{% endfor %}{% endwith %}
+<form method="post" class="auth-form"><label>USERNAME<input name="username" autocomplete="username" required></label><label>PASSWORD<input type="password" name="password" autocomplete="current-password" required></label><button class="primary-button" type="submit">Sign in</button></form>
+</div></section>
+{% endblock %}
