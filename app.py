@@ -37,8 +37,9 @@ def get_projects():
 
 
 def get_monthly_rows(project_id, year):
-    # The monthly matrix is project-specific. Avoid combining multiple
-    # projects or accidentally displaying one project's row as "All Projects".
+    # The monthly matrix is project-specific. Volume/error metrics come only
+    # from EXTERNAL; accuracy percentages come from their matching source:
+    # EXTERNAL for external_accuracy and INTERNAL for internal_accuracy.
     if not engine or project_id is None:
         return []
     query = """
@@ -81,33 +82,33 @@ def get_monthly_rows(project_id, year):
             FROM daily_source_totals
         )
         SELECT k.report_month,
-               COALESCE(
-                   (SELECT SUM(d.billed_processed) FROM daily_source_totals d
-                    WHERE d.source_type = 'EXTERNAL'
-                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month),
-                   (SELECT SUM(d.billed_processed) FROM daily_source_totals d
-                    WHERE d.source_type = 'INTERNAL'
-                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month),
-                   m.billed_processed
-               ) AS billed_processed,
-               COALESCE(
-                   (SELECT SUM(d.audited) FROM daily_source_totals d
-                    WHERE d.source_type = 'EXTERNAL'
-                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month),
-                   (SELECT SUM(d.audited) FROM daily_source_totals d
-                    WHERE d.source_type = 'INTERNAL'
-                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month),
-                   m.audited
-               ) AS audited,
-               COALESCE(
-                   (SELECT SUM(d.error_count) FROM daily_source_totals d
-                    WHERE d.source_type = 'EXTERNAL'
-                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month),
-                   (SELECT SUM(d.error_count) FROM daily_source_totals d
-                    WHERE d.source_type = 'INTERNAL'
-                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month),
-                   m.error_count
-               ) AS error_count,
+               CASE WHEN EXISTS (
+                   SELECT 1 FROM daily_source_totals d
+                   WHERE d.source_type = 'EXTERNAL'
+                     AND EXTRACT(MONTH FROM d.work_date) = k.report_month
+               ) THEN (
+                   SELECT SUM(d.billed_processed) FROM daily_source_totals d
+                   WHERE d.source_type = 'EXTERNAL'
+                     AND EXTRACT(MONTH FROM d.work_date) = k.report_month
+               ) ELSE m.billed_processed END AS billed_processed,
+               CASE WHEN EXISTS (
+                   SELECT 1 FROM daily_source_totals d
+                   WHERE d.source_type = 'EXTERNAL'
+                     AND EXTRACT(MONTH FROM d.work_date) = k.report_month
+               ) THEN (
+                   SELECT SUM(d.audited) FROM daily_source_totals d
+                   WHERE d.source_type = 'EXTERNAL'
+                     AND EXTRACT(MONTH FROM d.work_date) = k.report_month
+               ) ELSE m.audited END AS audited,
+               CASE WHEN EXISTS (
+                   SELECT 1 FROM daily_source_totals d
+                   WHERE d.source_type = 'EXTERNAL'
+                     AND EXTRACT(MONTH FROM d.work_date) = k.report_month
+               ) THEN (
+                   SELECT SUM(d.error_count) FROM daily_source_totals d
+                   WHERE d.source_type = 'EXTERNAL'
+                     AND EXTRACT(MONTH FROM d.work_date) = k.report_month
+               ) ELSE m.error_count END AS error_count,
                COALESCE((
                    SELECT CASE WHEN SUM(d.accuracy_weight) = 0 THEN NULL
                                ELSE SUM(d.accuracy_weighted_sum) / SUM(d.accuracy_weight) END
