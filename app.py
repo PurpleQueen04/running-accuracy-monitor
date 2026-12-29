@@ -656,6 +656,60 @@ def running_accuracy():
     )
 
  
+@app.get("/biller-classification")
+def biller_classification():
+    project_id = request.args.get("project_id", type=int)
+    site = request.args.get("site") or None
+    search = (request.args.get("q") or "").strip()
+    if site not in (None, "Leyte", "Manila"):
+        site = None
+    db_status = "Not configured"
+    projects, rows, classification_counts = [], [], []
+    if engine:
+        try:
+            with engine.begin() as conn:
+                ensure_daily_table(conn)
+                db_status = "Connected"
+                projects = get_accessible_projects()
+                if project_id is not None and not project_is_accessible(project_id):
+                    abort(403)
+                project_ids = [int(p["id"]) for p in projects]
+                if project_ids:
+                    rows = conn.execute(text("""
+                        SELECT DISTINCT ON (d.project_id, COALESCE(d.site, ''), lower(d.biller_name))
+                            d.project_id, p.name AS project_name, d.site, d.biller_name,
+                            COALESCE(NULLIF(BTRIM(d.source_details ->> 'Biller Display Name'), ''), d.biller_name) AS display_name,
+                            NULLIF(BTRIM(d.source_details ->> 'BILLER CLASSIFICATION'), '') AS classification,
+                            d.work_date AS effective_date, d.imported_at
+                        FROM daily_biller_accuracy d
+                        JOIN projects p ON p.id = d.project_id
+                        WHERE d.source_type = 'EXTERNAL'
+                          AND d.project_id = ANY(:project_ids)
+                          AND NULLIF(BTRIM(d.source_details ->> 'BILLER CLASSIFICATION'), '') IS NOT NULL
+                          AND (:project_id IS NULL OR d.project_id = :project_id)
+                          AND (CAST(:site AS VARCHAR) IS NULL OR d.site = CAST(:site AS VARCHAR))
+                          AND (
+                              CAST(:search AS VARCHAR) = ''
+                              OR d.biller_name ILIKE :search_like
+                              OR COALESCE(d.source_details ->> 'Biller Display Name', '') ILIKE :search_like
+                              OR d.source_details ->> 'BILLER CLASSIFICATION' ILIKE :search_like
+                          )
+                        ORDER BY d.project_id, COALESCE(d.site, ''), lower(d.biller_name),
+                                 d.work_date DESC, d.imported_at DESC
+                    """), {"project_ids":project_ids,"project_id":project_id,"site":site,
+                           "search":search,"search_like":f"%{search}%"}).mappings().all()
+                    counts={}
+                    for row in rows:
+                        counts[row["classification"]]=counts.get(row["classification"],0)+1
+                    classification_counts=[{"name":n,"count":c} for n,c in sorted(counts.items(),key=lambda x:x[0].casefold())]
+        except SQLAlchemyError:
+            db_status = "Connection error"
+    selected_project = next((p for p in projects if p["id"] == project_id), None)
+    return render_template("biller_classification.html",projects=projects,project_id=project_id,
+        selected_project=selected_project,site=site,sites=["Leyte","Manila"],search=search,
+        rows=rows,classification_counts=classification_counts,db_status=db_status)
+
+
 @app.get("/accuracy-per-field")
 def accuracy_per_field():
     current_year = datetime.now().year
@@ -1054,6 +1108,7 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
             details={}
             details["Biller Display Name"] = display_name
             details["SITE"] = site_value
+            classification_value = str(value_at(row, find("BILLER CLASSIFICATION")) or "").strip() if source_type == "EXTERNAL" else None
             for idx,heading in enumerate(headers):
                 key=normalized_header(heading)
                 if not key or key in excluded or idx>=len(row):
@@ -1066,6 +1121,8 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
                 elif not isinstance(v,(str,int,float,bool)):
                     v=str(v)
                 details[str(heading).strip()[:120]]=v
+            if source_type == "EXTERNAL":
+                details["BILLER CLASSIFICATION"] = classification_value
             accuracy=parse_number(value_at(row,accuracy_i),"Source Accuracy")
             accuracy_woc = None
             if source_type == "EXTERNAL":
