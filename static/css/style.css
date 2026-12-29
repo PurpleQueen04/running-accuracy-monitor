@@ -118,3 +118,17 @@
 .account-delete-button:hover{background:#c94c4c;border-color:#c94c4c;box-shadow:0 5px 12px #dc626233}
 .account-edit-button:active,.account-delete-button:active{transform:translateY(1px)}
 .account-edit-button:focus-visible,.account-delete-button:focus-visible{outline:3px solid #4568e84a;outline-offset:2px}
+
+
+/* Keep Biller Classification filters on one desktop row */
+.classification-page-heading{display:block;align-items:initial}
+.classification-page-heading .classification-filters{display:flex;width:100%;flex-wrap:nowrap;align-items:flex-end;gap:10px;margin-top:18px}
+.classification-page-heading .classification-filters label{flex:1 1 0;min-width:0}
+.classification-page-heading .classification-filters select{width:100%;min-width:0}
+.classification-page-heading .classification-filters button{flex:0 0 auto;min-height:36px;margin:0}
+@media(max-width:760px){
+ .classification-page-heading .classification-filters{display:grid;grid-template-columns:1fr 1fr;flex-wrap:wrap}
+ .classification-page-heading .classification-filters label{min-width:0}
+ .classification-page-heading .classification-filters label:last-of-type{grid-column:auto}
+ .classification-page-heading .classification-filters button{grid-column:1/-1;justify-self:start}
+}
