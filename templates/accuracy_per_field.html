@@ -2,7 +2,7 @@
 {% block title %}Accuracy per Field · Running Accuracy Monitor{% endblock %}
 {% block content %}
 <section class="page-heading">
-  <div><div class="eyebrow">FIELD-LEVEL QUALITY</div><h1>Accuracy per Field</h1><p>Monthly individual error counts from EXTERNAL workbook records.</p></div>
+  <div><div class="eyebrow">FIELD-LEVEL QUALITY</div><h1>Accuracy per Field</h1><p>Project-specific individual field counts and accuracy from EXTERNAL workbook imports.</p></div>
   <form class="filters" method="get">
     <label>PROJECT
       <select name="project_id" onchange="this.form.submit()">
@@ -19,7 +19,7 @@
 </section>
 {% if selected_project %}
 <section class="panel field-panel">
-  <div class="panel-heading"><div><h2>{{ selected_project.name }} · External Field Error Counts</h2><p>Monthly total per individual error column · {{ year }}</p></div><span class="subtle-tag">EXTERNAL ONLY</span></div>
+  <div class="panel-heading"><div><h2>{{ selected_project.name }} · Field Error Counts</h2><p>Monthly total per individual field column · {{ year }}</p></div><span class="subtle-tag">EXTERNAL ONLY</span></div>
   {% if rows %}
   <div class="table-wrap"><table class="matrix-table">
     <thead><tr><th>ERROR FIELD</th>{% for m in ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'] %}<th>{{ m }}</th>{% endfor %}</tr></thead>
@@ -28,11 +28,22 @@
       <td>{% if row and row.error_count is not none %}{{ row.error_count|int if row.error_count == row.error_count|int else row.error_count }}{% else %}—{% endif %}</td>{% endfor %}
     </tr>{% endfor %}</tbody>
   </table></div>
+  {% if selected_project.name|upper == 'SAIA' %}
+  <div class="panel-heading" style="margin-top:24px"><div><h2>Field Accuracy</h2><p>(Audited − Field Error Counts) ÷ Audited × 100</p></div><span class="subtle-tag">SAIA FORMULA</span></div>
+  <div class="table-wrap"><table class="matrix-table">
+    <thead><tr><th>ERROR FIELD</th>{% for m in ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'] %}<th>{{ m }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for field in field_names %}<tr><td class="month">{{ field }}</td>
+      {% for month_num in range(1,13) %}{% set row = (rows | selectattr('field_name','equalto',field) | selectattr('report_month','equalto',month_num) | list | first) %}
+      <td>{% if row and row.audited_total and row.audited_total > 0 %}{{ '%.2f'|format(row.field_accuracy) }}%{% elif row %}N/A{% else %}—{% endif %}</td>{% endfor %}
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
   {% else %}
-  <div class="empty-state"><strong>No individual error-column values found for {{ selected_project.name }} in {{ year }}</strong><span>Check that EXTERNAL records include numeric values in the individual ZB/ZC columns.</span></div>
+  <div class="empty-state"><strong>No individual error-column values found for {{ selected_project.name }} in {{ year }}</strong><span>Check that EXTERNAL records include values in the individual ZB/ZC columns.</span></div>
   {% endif %}
 </section>
-<div class="notice"><strong>Data source:</strong> EXTERNAL imports only. Values are summed from individual ZB/ZC error columns saved with each biller record. INTERNAL records and the FIELDS, ERROR CATEGORY, and ROOT CAUSE columns are excluded. Field accuracy percentages are not calculated because the workbook does not provide a separate audited denominator for each field.</div>
+<div class="notice"><strong>Data source:</strong> EXTERNAL imports only. Field columns are discovered from the individual ZB/ZC columns in this project's imported workbook records. INTERNAL records and FIELDS, ERROR CATEGORY, and ROOT CAUSE are excluded.
+{% if selected_project.name|upper == 'SAIA' %} SAIA Field Accuracy is calculated from the monthly audited total and each field's monthly error count. Months with zero audited records show N/A.{% else %} Field Accuracy is not calculated until this project's own computation rule is confirmed.{% endif %}</div>
 {% else %}
 <section class="panel"><div class="empty-state"><div class="empty-icon">⌕</div><strong>Select a project to view field error counts</strong><span>Each project is displayed separately. Only EXTERNAL individual error columns are included.</span></div></section>
 {% endif %}

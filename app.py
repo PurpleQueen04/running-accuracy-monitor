@@ -261,44 +261,67 @@ def accuracy_per_field():
                 db_status = "Connected"
                 projects = get_projects()
                 if project_id is not None:
-                    # Individual ZB/ZC columns are retained in source_details
-                    # during EXTERNAL imports. Aggregate those numeric values
-                    # directly; never mix INTERNAL records into this report.
+                    # Derive the field list from the individual ZB/ZC columns
+                    # actually present in imported EXTERNAL source_details.
+                    # SAIA's field accuracy uses the project's audited denominator;
+                    # other projects retain counts only until their own formula is confirmed.
                     rows = conn.execute(
                         text("""
+                            WITH monthly_audited AS (
+                                SELECT
+                                    EXTRACT(MONTH FROM work_date)::INTEGER AS report_month,
+                                    SUM(audited) AS audited_total
+                                FROM daily_biller_accuracy
+                                WHERE project_id = :project_id
+                                  AND source_type = 'EXTERNAL'
+                                  AND EXTRACT(YEAR FROM work_date) = :year
+                                GROUP BY EXTRACT(MONTH FROM work_date)
+                            ),
+                            monthly_field_errors AS (
+                                SELECT
+                                    EXTRACT(MONTH FROM d.work_date)::INTEGER AS report_month,
+                                    kv.key AS field_name,
+                                    SUM(
+                                        CASE
+                                            WHEN jsonb_typeof(kv.value) = 'number'
+                                                THEN (kv.value #>> '{}')::NUMERIC
+                                            WHEN jsonb_typeof(kv.value) = 'string'
+                                                 AND (kv.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?$'
+                                                THEN (kv.value #>> '{}')::NUMERIC
+                                            ELSE 0
+                                        END
+                                    ) AS error_count
+                                FROM daily_biller_accuracy d
+                                CROSS JOIN LATERAL jsonb_each(d.source_details) AS kv(key, value)
+                                WHERE d.project_id = :project_id
+                                  AND d.source_type = 'EXTERNAL'
+                                  AND EXTRACT(YEAR FROM d.work_date) = :year
+                                  AND regexp_replace(lower(kv.key), '[^a-z0-9]', '', 'g') ~ '^(zb|zc)[0-9]+$'
+                                GROUP BY EXTRACT(MONTH FROM d.work_date), kv.key
+                            )
                             SELECT
-                                EXTRACT(MONTH FROM d.work_date)::INTEGER AS report_month,
-                                kv.key AS field_name,
-                                SUM(
-                                    CASE
-                                        WHEN jsonb_typeof(kv.value) = 'number'
-                                            THEN (kv.value::text)::NUMERIC
-                                        WHEN jsonb_typeof(kv.value) = 'string'
-                                             AND (kv.value #>> '{}') ~ '^[0-9]+(\\.[0-9]+)?$'
-                                            THEN (kv.value #>> '{}')::NUMERIC
-                                        ELSE 0
-                                    END
-                                ) AS error_count
-                            FROM daily_biller_accuracy d
-                            CROSS JOIN LATERAL jsonb_each(d.source_details) AS kv(key, value)
-                            WHERE d.project_id = :project_id
-                              AND d.source_type = 'EXTERNAL'
-                              AND EXTRACT(YEAR FROM d.work_date) = :year
-                              AND regexp_replace(kv.key, '[^A-Za-z0-9]', '', 'g') ~* '^(ZB|ZC)[0-9]+$'
-                            GROUP BY EXTRACT(MONTH FROM d.work_date), kv.key
-                            HAVING SUM(
+                                f.report_month,
+                                f.field_name,
+                                f.error_count,
+                                a.audited_total,
                                 CASE
-                                    WHEN jsonb_typeof(kv.value) = 'number'
-                                        THEN (kv.value::text)::NUMERIC
-                                    WHEN jsonb_typeof(kv.value) = 'string'
-                                         AND (kv.value #>> '{}') ~ '^[0-9]+(\\.[0-9]+)?$'
-                                        THEN (kv.value #>> '{}')::NUMERIC
-                                    ELSE 0
-                                END
-                            ) <> 0
-                            ORDER BY kv.key, report_month
+                                    WHEN :is_saia AND a.audited_total > 0
+                                        THEN ((a.audited_total - f.error_count) / a.audited_total) * 100
+                                    ELSE NULL
+                                END AS field_accuracy
+                            FROM monthly_field_errors f
+                            LEFT JOIN monthly_audited a
+                              ON a.report_month = f.report_month
+                            ORDER BY f.field_name, f.report_month
                         """),
-                        {"project_id": project_id, "year": year},
+                        {
+                            "project_id": project_id,
+                            "year": year,
+                            "is_saia": bool(next(
+                                (str(p["name"]).strip().upper() == "SAIA" for p in projects if p["id"] == project_id),
+                                False
+                            )),
+                        },
                     ).mappings().all()
         except SQLAlchemyError:
             db_status = "Connection error"
