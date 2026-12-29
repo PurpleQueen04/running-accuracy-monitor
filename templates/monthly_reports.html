@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Monthly Reports · Running Accuracy Monitor{% endblock %}
+{% block content %}
+<section class="page-heading monthly-report-heading">
+  <div><div class="eyebrow">REPORTS & ANALYTICS</div><h1>Monthly Reports</h1><p>Generate a complete monthly performance report by project and site.</p></div>
+</section>
+<section class="panel monthly-report-filter">
+  <form method="get" class="monthly-filter-form">
+    <label>PROJECT<select name="project_id" required><option value="">Select Project</option>{% for p in projects %}<option value="{{ p.id }}" {% if project_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>
+    <label>SITE<select name="site"><option value="">All Sites</option>{% for s in sites %}<option value="{{ s }}" {% if site == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+    <label>YEAR<select name="year">{% for y in year_options %}<option value="{{ y }}" {% if year == y %}selected{% endif %}>{{ y }}</option>{% endfor %}</select></label>
+    <label>MONTH<select name="month">{% for m in month_options %}<option value="{{ m.number }}" {% if month == m.number %}selected{% endif %}>{{ m.name }}</option>{% endfor %}</select></label>
+    <button class="primary-button" type="submit">Generate Report</button>
+  </form>
+</section>
+{% if report %}
+<section class="monthly-report-titlebar">
+  <div><span class="eyebrow">MONTHLY PERFORMANCE REPORT</span><h2>{{ report.project }}</h2><p>{{ report.site }} · {{ month_options[month-1].name }} {{ year }}</p></div>
+  <div class="monthly-export-actions">
+    <a class="secondary-button" href="{{ url_for('monthly_reports_export',format='xlsx',project_id=project_id,site=site,year=year,month=month) }}">↓ Export Excel</a>
+    <a class="primary-button" href="{{ url_for('monthly_reports_export',format='pdf',project_id=project_id,site=site,year=year,month=month) }}">↓ Export PDF</a>
+  </div>
+</section>
+<section class="monthly-report-kpis">
+  <article><span>BILLS PROCESSED</span><strong>{{ "{:,.0f}".format(report.totals.billed_processed) }}</strong><small>External workbook</small></article>
+  <article><span>EXTERNAL AUDITED</span><strong>{{ "{:,.0f}".format(report.totals.external_audited) }}</strong><small>External workbook</small></article>
+  <article><span>EXTERNAL ERRORS</span><strong>{{ "{:,.0f}".format(report.totals.external_errors) }}</strong><small>External workbook</small></article>
+  <article><span>INTERNAL AUDITED</span><strong>{{ "{:,.0f}".format(report.totals.internal_audited) }}</strong><small>Internal workbook</small></article>
+</section>
+<section class="panel monthly-accuracy-panel">
+  <div class="panel-heading"><div><h2>Monthly Accuracy Results</h2><p>Separate source calculations · Weighted by audited volume</p></div></div>
+  <div class="monthly-accuracy-grid">
+    <article><span>INTERNAL ACCURACY</span><strong>{% if report.internal_accuracy is not none %}{{ "%.2f"|format(report.internal_accuracy) }}%{% else %}—{% endif %}</strong><small>Target: 97% · Internal only</small></article>
+    <article><span>EXTERNAL ACCURACY · WC</span><strong>{% if report.external_wc is not none %}{{ "%.2f"|format(report.external_wc) }}%{% else %}—{% endif %}</strong><small>Target: 95% · External only</small></article>
+    <article><span>EXTERNAL ACCURACY · WOC</span><strong>{% if report.external_woc is not none %}{{ "%.2f"|format(report.external_woc) }}%{% else %}—{% endif %}</strong><small>Target: 95% · External only</small></article>
+  </div>
+</section>
+<section class="panel monthly-daily-panel">
+  <div class="panel-heading"><div><h2>Daily Breakdown</h2><p>{{ report.daily_rows|length }} dates with imported records</p></div></div>
+  <div class="table-wrap"><table class="monthly-report-table"><thead><tr><th>DATE</th><th>BILLS PROCESSED</th><th>EXT. AUDITED</th><th>EXT. ERRORS</th><th>INT. AUDITED</th><th>INT. ERRORS</th><th>INTERNAL</th><th>EXT. WC</th><th>EXT. WOC</th></tr></thead><tbody>
+  {% for r in report.daily_rows %}<tr><td>{{ r.date.strftime("%b %d, %Y") }}</td><td>{{ "{:,.0f}".format(r.billed_processed) if r.billed_processed is not none else "—" }}</td><td>{{ "{:,.0f}".format(r.external_audited) if r.external_audited is not none else "—" }}</td><td>{{ "{:,.0f}".format(r.external_errors) if r.external_errors is not none else "—" }}</td><td>{{ "{:,.0f}".format(r.internal_audited) if r.internal_audited is not none else "—" }}</td><td>{{ "{:,.0f}".format(r.internal_errors) if r.internal_errors is not none else "—" }}</td><td>{{ "%.2f"|format(r.internal_accuracy) ~ "%" if r.internal_accuracy is not none else "—" }}</td><td>{{ "%.2f"|format(r.external_wc) ~ "%" if r.external_wc is not none else "—" }}</td><td>{{ "%.2f"|format(r.external_woc) ~ "%" if r.external_woc is not none else "—" }}</td></tr>{% endfor %}
+  </tbody></table>{% if not report.daily_rows %}<div class="empty-state"><strong>No imported records for this period</strong><span>Try another month or site.</span></div>{% endif %}</div>
+</section>
+<section class="panel monthly-fields-panel">
+  <div class="panel-heading"><div><h2>External Accuracy per Field</h2><p>Summed individual field-error columns from External workbook imports only.</p></div></div>
+  {% if report.field_errors %}<div class="table-wrap"><table class="monthly-report-table field-error-table"><thead><tr><th>FIELD</th><th>ERROR COUNT</th></tr></thead><tbody>{% for name,count in report.field_errors %}<tr><td>{{ name }}</td><td>{{ "{:,.0f}".format(count) }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<div class="empty-state"><strong>No field-error counts available</strong><span>There are no numeric individual field-error values in the selected External imports.</span></div>{% endif %}
+</section>
+{% elif project_id %}
+<section class="panel"><div class="empty-state"><strong>No monthly data available</strong><span>No Internal or External workbook records were found for the selected period.</span></div></section>
+{% else %}
+<section class="panel"><div class="empty-state"><strong>Select a project to generate a report</strong><span>Choose Project, Site, Year, and Month above.</span></div></section>
+{% endif %}
+<div class="notice"><strong>Report data rules:</strong> Internal metrics come only from Internal imports. Bills processed, External audited/errors, External WC/WOC, and field-error counts come only from External imports. Accuracy is weighted by audited volume within the selected project and period. Missing values remain blank. This report does not modify imported history.</div>
+{% endblock %}
