@@ -244,9 +244,9 @@ def ensure_daily_table(conn):
             project_id BIGINT NOT NULL REFERENCES projects(id),
             source_type VARCHAR(10) NOT NULL CHECK (source_type IN ('INTERNAL','EXTERNAL')),
             work_date DATE NOT NULL,
-            billed_processed NUMERIC(14,2) NOT NULL,
-            audited NUMERIC(14,2) NOT NULL,
-            error_count NUMERIC(14,2) NOT NULL,
+            billed_processed NUMERIC(14,2),
+            audited NUMERIC(14,2),
+            error_count NUMERIC(14,2),
             source_file VARCHAR(255) NOT NULL,
             imported_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             UNIQUE (project_id, source_type, work_date)
@@ -274,6 +274,14 @@ def ensure_daily_table(conn):
         ALTER TABLE daily_biller_accuracy
         ADD COLUMN IF NOT EXISTS accuracy_pct NUMERIC(9,4),
         ADD COLUMN IF NOT EXISTS source_details JSONB NOT NULL DEFAULT '{}'::jsonb
+    """))
+    # Blank source values are valid: preserve the row and store NULL, never calculate a substitute.
+    # Relaxing NOT NULL is additive and preserves every existing imported record.
+    conn.execute(text("""
+        ALTER TABLE daily_biller_accuracy
+        ALTER COLUMN billed_processed DROP NOT NULL,
+        ALTER COLUMN audited DROP NOT NULL,
+        ALTER COLUMN error_count DROP NOT NULL
     """))
     conn.execute(text("""
         CREATE TABLE IF NOT EXISTS daily_import_history (
@@ -325,7 +333,7 @@ def parse_work_date(value):
 
 def parse_number(value, label):
     if value is None or str(value).strip() == "":
-        raise ValueError(f"Missing {label}")
+        return None
     try:
         number = float(str(value).replace(",", "").replace("%", "").strip())
     except (TypeError, ValueError):
@@ -427,7 +435,7 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
                     v=str(v)
                 details[str(heading).strip()[:120]]=v
             accuracy=parse_number(value_at(row,accuracy_i),"Source Accuracy")
-            if accuracy>100:
+            if accuracy is not None and accuracy>100:
                 raise ValueError("Source Accuracy cannot exceed 100")
             parsed.append({
                 "biller_name":biller[:120],"display_name":display_name[:120],
