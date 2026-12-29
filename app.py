@@ -445,7 +445,9 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
                 "billed_processed":parse_number(
                     value_at(row,billed_i),"BILLS PROCESSED",non_numeric_as_blank=True
                 ),
-                "audited":parse_number(value_at(row,audited_i),"AUDITED"),
+                "audited":parse_number(
+                    value_at(row,audited_i),"AUDITED",non_numeric_as_blank=True
+                ),
                 "error_count":parse_number(value_at(row,error_i),"ERROR"),
                 "accuracy_pct":accuracy,"source_details":details,"row_number":row_no,
             })
