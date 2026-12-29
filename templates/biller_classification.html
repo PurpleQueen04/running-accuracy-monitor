@@ -26,11 +26,11 @@
     <thead><tr><th>BILLER</th><th>USERNAME / SOURCE NAME</th><th>PROJECT</th><th>SITE</th><th>CLASSIFICATION</th><th>AS OF</th></tr></thead>
     <tbody>{% for row in rows %}<tr>
       <td class="month">{{ row.display_name }}</td><td>{{ row.biller_name }}</td><td>{{ row.project_name }}</td>
-      <td>{{ row.site or '—' }}</td><td><span class="classification-pill">{{ row.classification }}</span></td>
+      <td>{{ row.site or '—' }}</td><td><span class="classification-pill">{{ row.classification or "—" }}</span></td>
       <td>{{ row.effective_date.strftime('%b %d, %Y') if row.effective_date else '—' }}</td>
     </tr>{% endfor %}</tbody></table></div>
   {% else %}<div class="empty-state"><div class="empty-icon">◫</div><strong>No biller classifications found</strong>
     <span>Import an EXTERNAL workbook containing a BILLER CLASSIFICATION column and nonblank values.</span></div>{% endif %}
 </section>
-<div class="notice"><strong>Classification rule:</strong> EXTERNAL is the authoritative source. INTERNAL classification values are ignored. If a newer EXTERNAL row has a blank classification, the most recent earlier nonblank EXTERNAL classification remains displayed. Historical import records are preserved.</div>
+<div class="notice"><strong>Classification rule:</strong> EXTERNAL is the authoritative source. INTERNAL classification values are ignored. If the latest EXTERNAL row has a blank classification, it remains unclassified; no INTERNAL value or older classification is substituted. Historical import records are preserved.</div>
 {% endblock %}
