@@ -203,16 +203,141 @@ def dashboard():
         site = None
     db_status = "Not configured"
     projects = []
-    rows = []
+    selected_rows = []
+    project_summaries = []
+    comparison_rows = []
+    below_target = []
+    trend_series = []
+    month_labels = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+    def number(value):
+        return float(value) if value is not None else 0.0
+
+    def latest_value(month_rows, key):
+        available = [r for r in month_rows if r.get(key) is not None]
+        if not available:
+            return None
+        latest = max(available, key=lambda r: int(r["report_month"]))
+        return number(latest[key])
+
+    def make_summary(project, month_rows, selected_site):
+        external_wc = latest_value(month_rows, "external_accuracy_wc")
+        external_woc = latest_value(month_rows, "external_accuracy_woc")
+        internal = latest_value(month_rows, "internal_accuracy")
+        external_target = 98.5 if str(project["name"]).strip().upper() == "SAIA" else 95.0
+        internal_target = 97.0
+        return {
+            "project_id": project["id"],
+            "project": project["name"],
+            "site": selected_site or "All Sites",
+            "billed": sum(number(r["billed_processed"]) for r in month_rows),
+            "audited": sum(number(r["audited"]) for r in month_rows),
+            "errors": sum(number(r["error_count"]) for r in month_rows),
+            "disputes": sum(number(r["disputes"]) for r in month_rows),
+            "external_wc": external_wc,
+            "external_woc": external_woc,
+            "internal": internal,
+            "external_target": external_target,
+            "internal_target": internal_target,
+            "external_below": external_wc is not None and external_wc < external_target,
+            "woc_below": external_woc is not None and external_woc < external_target,
+            "internal_below": internal is not None and internal < internal_target,
+            "has_data": bool(month_rows),
+        }
+
     if engine:
         try:
             with engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
             db_status = "Connected"
             projects = get_projects()
-            rows = get_monthly_rows(project_id, year, site)
+            selected_project = next((p for p in projects if p["id"] == project_id), None)
+            if selected_project:
+                selected_rows = get_monthly_rows(project_id, year, site)
+                if site is None:
+                    for site_name in ("Leyte", "Manila"):
+                        site_rows = get_monthly_rows(project_id, year, site_name)
+                        comparison_rows.append(make_summary(selected_project, site_rows, site_name))
+                else:
+                    comparison_rows.append(make_summary(selected_project, selected_rows, site))
+            else:
+                for project in projects:
+                    project_rows = get_monthly_rows(project["id"], year, site)
+                    project_summaries.append(make_summary(project, project_rows, site))
+                comparison_rows = project_summaries
+
+            # Dashboard totals are volume totals only. Accuracy percentages are never
+            # averaged across different projects.
+            total_rows = [selected_rows] if selected_project else [
+                get_monthly_rows(p["id"], year, site) for p in projects
+            ]
+            totals = {
+                "billed": sum(number(r["billed_processed"]) for group in total_rows for r in group),
+                "audited": sum(number(r["audited"]) for group in total_rows for r in group),
+                "errors": sum(number(r["error_count"]) for group in total_rows for r in group),
+                "disputes": sum(number(r["disputes"]) for group in total_rows for r in group),
+            }
+
+            # Accuracy trend: one project's three accuracy measures when selected;
+            # otherwise, one External WC line per project to avoid invalid averaging.
+            palette = ["#4568e8", "#8064d9", "#2d9eb5", "#d18a35", "#2f9b72", "#c65b78"]
+            if selected_project:
+                chart_rows = selected_rows
+                definitions = [
+                    ("External Accuracy - WC", "external_accuracy_wc", palette[0]),
+                    ("External Accuracy - WOC", "external_accuracy_woc", palette[1]),
+                    ("Internal Accuracy", "internal_accuracy", palette[2]),
+                ]
+                for label, key, color in definitions:
+                    values = {int(r["report_month"]): number(r[key]) for r in chart_rows if r.get(key) is not None}
+                    points = []
+                    for month_num, value in sorted(values.items()):
+                        x = 36 + (month_num - 1) * 62
+                        y = 150 - (max(0, min(100, value)) * 1.35)
+                        points.append(f"{x:.1f},{y:.1f}")
+                    if points:
+                        trend_series.append({"label": label, "color": color, "points": " ".join(points)})
+            else:
+                for index, project in enumerate(projects):
+                    chart_rows = get_monthly_rows(project["id"], year, site)
+                    values = {int(r["report_month"]): number(r["external_accuracy_wc"])
+                              for r in chart_rows if r.get("external_accuracy_wc") is not None}
+                    points = []
+                    for month_num, value in sorted(values.items()):
+                        x = 36 + (month_num - 1) * 62
+                        y = 150 - (max(0, min(100, value)) * 1.35)
+                        points.append(f"{x:.1f},{y:.1f}")
+                    if points:
+                        trend_series.append({
+                            "label": project["name"],
+                            "color": palette[index % len(palette)],
+                            "points": " ".join(points),
+                        })
+
+            for summary in comparison_rows:
+                if not summary["has_data"]:
+                    continue
+                for metric, value, target in (
+                    ("External Accuracy - WC", summary["external_wc"], summary["external_target"]),
+                    ("External Accuracy - WOC", summary["external_woc"], summary["external_target"]),
+                    ("Internal Accuracy", summary["internal"], summary["internal_target"]),
+                ):
+                    if value is not None and value < target:
+                        below_target.append({
+                            "project": summary["project"],
+                            "site": summary["site"],
+                            "metric": metric,
+                            "value": value,
+                            "target": target,
+                        })
         except SQLAlchemyError:
             db_status = "Connection error"
+            totals = {"billed": 0, "audited": 0, "errors": 0, "disputes": 0}
+    else:
+        totals = {"billed": 0, "audited": 0, "errors": 0, "disputes": 0}
+
+    selected_project = next((p for p in projects if p["id"] == project_id), None)
     return render_template(
         "dashboard.html",
         year=year,
@@ -220,10 +345,15 @@ def dashboard():
         site=site,
         sites=["Leyte", "Manila"],
         projects=projects,
-        rows=rows,
+        selected_project=selected_project,
+        selected_rows=selected_rows,
+        totals=totals,
+        comparison_rows=comparison_rows,
+        below_target=below_target,
+        trend_series=trend_series,
+        month_labels=month_labels,
         db_status=db_status,
     )
-
 
 @app.get("/running-accuracy")
 def running_accuracy():
