@@ -65,12 +65,14 @@ def get_monthly_rows(project_id, year):
         ),
         daily_source_totals AS (
             SELECT project_id, source_type, work_date,
-                   billed_processed, audited, error_count, accuracy_weighted_sum, accuracy_weight
+                   billed_processed, audited, error_count, accuracy_weighted_sum, accuracy_weight,
+                   accuracy_woc_weighted_sum, accuracy_woc_weight
             FROM daily_biller_totals
             UNION ALL
             SELECT d.project_id, d.source_type, d.work_date,
                    d.billed_processed, d.audited, d.error_count,
-                   NULL::NUMERIC AS accuracy_weighted_sum, NULL::NUMERIC AS accuracy_weight
+                   NULL::NUMERIC AS accuracy_weighted_sum, NULL::NUMERIC AS accuracy_weight,
+                   NULL::NUMERIC AS accuracy_woc_weighted_sum, NULL::NUMERIC AS accuracy_woc_weight
             FROM daily_accuracy d
             WHERE d.project_id = :project_id
               AND EXTRACT(YEAR FROM d.work_date) = :year
