@@ -116,10 +116,6 @@ def get_monthly_rows(project_id, year):
                                THEN (kv.value::text)::NUMERIC
                            WHEN jsonb_typeof(kv.value) = 'string'
                                 AND (kv.value #>> '{}') ~ '^[0-9]+(\\.[0-9]+)?
-                   SELECT CASE WHEN SUM(d.accuracy_weight) = 0 THEN NULL
-                               ELSE SUM(d.accuracy_weighted_sum) / SUM(d.accuracy_weight) END
-                   FROM daily_source_totals d
-                   WHERE d.source_type = 'EXTERNAL'
                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month
                ), m.external_accuracy) AS external_accuracy,
                COALESCE((
