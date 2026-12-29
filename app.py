@@ -689,6 +689,7 @@ def build_monthly_report_data(project_id, site, year, month):
         day = rec["work_date"]
         row = daily.setdefault(day, {
             "date":day,"billed_processed":None,"external_audited":None,"external_errors":None,
+            "_external_billed_processed":None,"_internal_billed_processed":None,
             "internal_audited":None,"internal_errors":None,
             "internal_accuracy":None,"external_wc":None,"external_woc":None,
             "_internal":[0.0,0.0],"_external_wc":[0.0,0.0],"_external_woc":[0.0,0.0],
@@ -700,7 +701,10 @@ def build_monthly_report_data(project_id, site, year, month):
             for key, val in (("billed_processed",rec["billed_processed"]),("external_audited",rec["audited"]),("external_errors",rec["error_count"])):
                 if val is not None:
                     row[key] = (row[key] or 0.0) + float(val)
-                    totals[{"billed_processed":"billed_processed","external_audited":"external_audited","external_errors":"external_errors"}[key]] += float(val)
+                    if key != "billed_processed":
+                        totals[key] += float(val)
+            if rec["billed_processed"] is not None:
+                row["_external_billed_processed"] = (row["_external_billed_processed"] or 0.0) + float(rec["billed_processed"])
             if rec["accuracy_pct"] is not None and audited > 0:
                 row["_external_wc"][0] += float(rec["accuracy_pct"])*audited
                 row["_external_wc"][1] += audited
@@ -727,6 +731,8 @@ def build_monthly_report_data(project_id, site, year, month):
                     continue
                 field_errors[key] = field_errors.get(key,0.0) + number
         elif source == "INTERNAL":
+            if rec["billed_processed"] is not None:
+                row["_internal_billed_processed"] = (row["_internal_billed_processed"] or 0.0) + float(rec["billed_processed"])
             for key, val in (("internal_audited",rec["audited"]),("internal_errors",rec["error_count"])):
                 if val is not None:
                     row[key] = (row[key] or 0.0) + float(val)
@@ -740,6 +746,13 @@ def build_monthly_report_data(project_id, site, year, month):
         return pair[0]/pair[1] if pair[1] else None
     daily_rows=[]
     for day,row in sorted(daily.items()):
+        # Prefer External billed-processed totals; use Internal only when External
+        # has no billed-processed value for that date.
+        external_billed = row.pop("_external_billed_processed")
+        internal_billed = row.pop("_internal_billed_processed")
+        row["billed_processed"] = external_billed if external_billed is not None else internal_billed
+        if row["billed_processed"] is not None:
+            totals["billed_processed"] += row["billed_processed"]
         row["internal_accuracy"]=pct(row.pop("_internal"))
         row["external_wc"]=pct(row.pop("_external_wc"))
         row["external_woc"]=pct(row.pop("_external_woc"))
@@ -812,7 +825,7 @@ def monthly_reports_export(format):
             ws.append([label, value if value is not None else ""])
         ws.append([])
         ws.append(["DAILY BREAKDOWN"])
-        headers=["Date","Bills Processed (External)","Audited (External)","Errors (External)",
+        headers=["Date","Bills Processed (External / Internal fallback)","Audited (External)","Errors (External)",
                  "Audited (Internal)","Errors (Internal)","Internal Accuracy","External WC","External WOC"]
         ws.append(headers)
         for r in report["daily_rows"]:
@@ -863,7 +876,7 @@ def monthly_reports_export(format):
     summary=Table(summary_data,colWidths=[65*mm,35*mm])
     summary.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#17365D")),("TEXTCOLOR",(0,0),(-1,0),colors.white),("GRID",(0,0),(-1,-1),.3,colors.HexColor("#d8e0ea")),("PADDING",(0,0),(-1,-1),5)]))
     story.extend([summary,Spacer(1,10),Paragraph("Daily Breakdown",styles["Heading2"])])
-    daily_data=[["Date","Bills Proc.","Ext. Audited","Ext. Errors","Int. Audited","Int. Errors","Internal","Ext. WC","Ext. WOC"]]
+    daily_data=[["Date","Bills Proc. (Ext./Int.)","Ext. Audited","Ext. Errors","Int. Audited","Int. Errors","Internal","Ext. WC","Ext. WOC"]]
     for r in report["daily_rows"]:
         daily_data.append([r["date"].strftime("%b %d"),f"{r['billed_processed'] or 0:,.0f}",f"{r['external_audited'] or 0:,.0f}",
             f"{r['external_errors'] or 0:,.0f}",f"{r['internal_audited'] or 0:,.0f}",f"{r['internal_errors'] or 0:,.0f}",

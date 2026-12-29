@@ -22,7 +22,7 @@
   </div>
 </section>
 <section class="monthly-report-kpis">
-  <article><span>BILLS PROCESSED</span><strong>{{ "{:,.0f}".format(report.totals.billed_processed) }}</strong><small>External workbook</small></article>
+  <article><span>BILLS PROCESSED</span><strong>{{ "{:,.0f}".format(report.totals.billed_processed) }}</strong><small>External; Internal used when External is unavailable</small></article>
   <article><span>EXTERNAL AUDITED</span><strong>{{ "{:,.0f}".format(report.totals.external_audited) }}</strong><small>External workbook</small></article>
   <article><span>EXTERNAL ERRORS</span><strong>{{ "{:,.0f}".format(report.totals.external_errors) }}</strong><small>External workbook</small></article>
   <article><span>INTERNAL AUDITED</span><strong>{{ "{:,.0f}".format(report.totals.internal_audited) }}</strong><small>Internal workbook</small></article>
