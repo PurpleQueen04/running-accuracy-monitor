@@ -203,18 +203,48 @@ def accuracy_per_field():
     rows = []
     if engine:
         try:
-            with engine.connect() as conn:
+            with engine.begin() as conn:
+                ensure_daily_table(conn)
                 conn.execute(text("SELECT 1"))
                 db_status = "Connected"
                 projects = get_projects()
                 if project_id is not None:
+                    # Individual ZB/ZC columns are retained in source_details
+                    # during EXTERNAL imports. Aggregate those numeric values
+                    # directly; never mix INTERNAL records into this report.
                     rows = conn.execute(
                         text("""
-                            SELECT report_month, field_name, audited_count,
-                                   error_count, accuracy_pct
-                            FROM field_accuracy
-                            WHERE project_id = :project_id AND report_year = :year
-                            ORDER BY field_name, report_month
+                            SELECT
+                                EXTRACT(MONTH FROM d.work_date)::INTEGER AS report_month,
+                                kv.key AS field_name,
+                                SUM(
+                                    CASE
+                                        WHEN jsonb_typeof(kv.value) = 'number'
+                                            THEN (kv.value::text)::NUMERIC
+                                        WHEN jsonb_typeof(kv.value) = 'string'
+                                             AND (kv.value #>> '{}') ~ '^[0-9]+(\\.[0-9]+)?$'
+                                            THEN (kv.value #>> '{}')::NUMERIC
+                                        ELSE 0
+                                    END
+                                ) AS error_count
+                            FROM daily_biller_accuracy d
+                            CROSS JOIN LATERAL jsonb_each(d.source_details) AS kv(key, value)
+                            WHERE d.project_id = :project_id
+                              AND d.source_type = 'EXTERNAL'
+                              AND EXTRACT(YEAR FROM d.work_date) = :year
+                              AND regexp_replace(kv.key, '[^A-Za-z0-9]', '', 'g') ~* '^(ZB|ZC)[0-9]+$'
+                            GROUP BY EXTRACT(MONTH FROM d.work_date), kv.key
+                            HAVING SUM(
+                                CASE
+                                    WHEN jsonb_typeof(kv.value) = 'number'
+                                        THEN (kv.value::text)::NUMERIC
+                                    WHEN jsonb_typeof(kv.value) = 'string'
+                                         AND (kv.value #>> '{}') ~ '^[0-9]+(\\.[0-9]+)?$'
+                                        THEN (kv.value #>> '{}')::NUMERIC
+                                    ELSE 0
+                                END
+                            ) <> 0
+                            ORDER BY kv.key, report_month
                         """),
                         {"project_id": project_id, "year": year},
                     ).mappings().all()
@@ -222,8 +252,6 @@ def accuracy_per_field():
             db_status = "Connection error"
     selected_project = next((p for p in projects if p["id"] == project_id), None)
     field_names = sorted({r["field_name"] for r in rows})
-    if not field_names:
-        field_names = ["Consignee", "Shipper", "Bill to", "Term"]
     return render_template(
         "accuracy_per_field.html",
         year=year,
@@ -234,7 +262,6 @@ def accuracy_per_field():
         field_names=field_names,
         db_status=db_status,
     )
-
 
 # Daily source imports are stored independently for INTERNAL and EXTERNAL.
 # This additive table does not alter or delete existing monthly/history tables.
