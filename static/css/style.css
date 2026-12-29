@@ -94,3 +94,16 @@
  .account-actions{grid-column:2;grid-row:2}
  .account-edit-form .account-form{grid-template-columns:1fr}
 }
+
+/* Biller classification */
+.classification-filters{align-items:end;flex-wrap:wrap}
+.classification-filters input{min-width:190px;background:#fff;border:1px solid var(--stroke);border-radius:8px;color:#35415a;padding:10px 11px;font:inherit;font-size:11px;letter-spacing:0}
+.classification-filters button{min-height:36px}
+.classification-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:13px;margin-bottom:17px}
+.classification-summary .stat-card{min-height:100px}
+.classification-summary .stat-value{font-size:23px}
+.classification-table{min-width:760px}
+.classification-table th,.classification-table td{text-align:left}
+.classification-table th:last-child,.classification-table td:last-child{text-align:right}
+.classification-pill{display:inline-block;padding:6px 9px;border-radius:6px;background:var(--blue-soft);color:var(--blue);font-size:10px;font-weight:700}
+@media(max-width:760px){.classification-filters{width:100%;display:grid;grid-template-columns:1fr 1fr}.classification-filters label:last-of-type{grid-column:1/-1}.classification-filters input{width:100%}.classification-filters button{grid-column:1/-1}}
