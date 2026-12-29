@@ -31,7 +31,7 @@
   <div class="panel-heading"><div><h2>Internal Accuracy Trend</h2><p>Monthly weighted average · Target 97%</p></div><span class="trend-target internal-target">97% TARGET</span></div>
   {% if internal_series %}
   <div class="trends-svg-wrap"><svg viewBox="0 0 760 320" role="img" aria-label="Internal accuracy monthly trend" class="accuracy-trend-svg">
-    {% for tick in range(80,101,2) %}<line x1="58" x2="730" y1="{{ 270-(tick-80)*11.25 }}" y2="{{ 270-(tick-80)*11.25 }}" class="chart-gridline"/><text x="47" y="{{ 274-(tick-80)*11.25 }}" text-anchor="end" class="chart-axis-label">{{ tick }}%</text>{% endfor %}
+    {% for tick in range(80,101,5) %}<line x1="58" x2="730" y1="{{ 270-(tick-80)*11.25 }}" y2="{{ 270-(tick-80)*11.25 }}" class="chart-gridline"/><text x="47" y="{{ 274-(tick-80)*11.25 }}" text-anchor="end" class="chart-axis-label">{{ tick }}%</text>{% endfor %}
     <line x1="58" x2="730" y1="{{ 270-(97-80)*11.25 }}" y2="{{ 270-(97-80)*11.25 }}" class="chart-targetline"/>
     <text x="726" y="{{ 270-(97-80)*11.25-7 }}" text-anchor="end" class="chart-target-label">97% TARGET</text>
     {% for month in month_labels %}<text x="{{ 65+loop.index0*60 }}" y="300" text-anchor="middle" class="chart-axis-label">{{ month }}</text>{% endfor %}
@@ -45,7 +45,7 @@
   <div class="panel-heading"><div><h2>External Accuracy Trend</h2><p>Monthly weighted average · Target 95%</p></div><span class="trend-target external-target">95% TARGET</span></div>
   {% if external_wc_series or external_woc_series %}
   <div class="trends-svg-wrap"><svg viewBox="0 0 760 320" role="img" aria-label="External accuracy monthly trend" class="accuracy-trend-svg">
-    {% for tick in range(80,101,2) %}<line x1="58" x2="730" y1="{{ 270-(tick-80)*11.25 }}" y2="{{ 270-(tick-80)*11.25 }}" class="chart-gridline"/><text x="47" y="{{ 274-(tick-80)*11.25 }}" text-anchor="end" class="chart-axis-label">{{ tick }}%</text>{% endfor %}
+    {% for tick in range(80,101,5) %}<line x1="58" x2="730" y1="{{ 270-(tick-80)*11.25 }}" y2="{{ 270-(tick-80)*11.25 }}" class="chart-gridline"/><text x="47" y="{{ 274-(tick-80)*11.25 }}" text-anchor="end" class="chart-axis-label">{{ tick }}%</text>{% endfor %}
     <line x1="58" x2="730" y1="{{ 270-(95-80)*11.25 }}" y2="{{ 270-(95-80)*11.25 }}" class="chart-targetline"/>
     <text x="726" y="{{ 270-(95-80)*11.25-7 }}" text-anchor="end" class="chart-target-label">95% TARGET</text>
     {% for month in month_labels %}<text x="{{ 65+loop.index0*60 }}" y="300" text-anchor="middle" class="chart-axis-label">{{ month }}</text>{% endfor %}
