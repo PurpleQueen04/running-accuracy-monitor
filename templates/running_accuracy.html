@@ -57,7 +57,7 @@
           <td class="month">{{ label }}</td>
           {% for month_num in range(1,13) %}
             {% set row = (rows | selectattr('report_month', 'equalto', month_num) | list | first) %}
-            <td>{% if row and row[key] is not none %}{{ row[key] }}{% if is_pct %}%{% endif %}{% else %}—{% endif %}</td>
+            <td>{% if row and row[key] is not none %}{% if is_pct %}{{ '%.2f'|format(row[key]|float) }}%{% else %}{{ row[key]|float|round(0)|int }}{% endif %}{% else %}—{% endif %}</td>
           {% endfor %}
         </tr>
         {% endfor %}
