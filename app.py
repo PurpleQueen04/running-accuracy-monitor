@@ -134,14 +134,22 @@ def get_monthly_rows(project_id, year):
                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month
                ) ELSE m.error_count END AS error_count,
                (
-                   SELECT SUM((kv.value #>> '{}')::NUMERIC)
+                   SELECT SUM(
+                       CASE
+                           WHEN jsonb_typeof(kv.value) = 'number'
+                               THEN (kv.value #>> '{}')::NUMERIC
+                           WHEN jsonb_typeof(kv.value) = 'string'
+                                AND btrim(kv.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?$'
+                               THEN btrim(kv.value #>> '{}')::NUMERIC
+                           ELSE NULL
+                       END
+                   )
                    FROM daily_biller_accuracy db
                    CROSS JOIN LATERAL jsonb_each(db.source_details) AS kv(key, value)
                    WHERE db.project_id = :project_id
                      AND db.source_type = 'EXTERNAL'
                      AND EXTRACT(YEAR FROM db.work_date) = :year
                      AND EXTRACT(MONTH FROM db.work_date) = k.report_month
-                     AND jsonb_typeof(kv.value) = 'number'
                      AND regexp_replace(lower(kv.key), '[^a-z0-9]', '', 'g') = 'disputewoc'
                ) AS disputes,
                COALESCE((
