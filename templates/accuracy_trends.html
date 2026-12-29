@@ -30,10 +30,12 @@
 <section class="panel trends-panel">
   <div class="panel-heading"><div><h2>Internal Accuracy Trend</h2><p>Monthly weighted average · Target 97%</p></div><span class="trend-target internal-target">97% TARGET</span></div>
   {% if internal_series %}
-  <div class="trends-svg-wrap"><svg viewBox="0 0 740 190" role="img" aria-label="Internal accuracy monthly trend">
-    {% for tick in [100,95,90,85,80,75,70,65,60,50,0] %}<line x1="38" x2="710" y1="{{ 165-tick*1.35 }}" y2="{{ 165-tick*1.35 }}" stroke="#edf1f6"/><text x="31" y="{{ 169-tick*1.35 }}" text-anchor="end" class="chart-axis-label">{{ tick }}%</text>{% endfor %}
-    {% for month in month_labels %}<text x="{{ 42+loop.index0*60 }}" y="184" text-anchor="middle" class="chart-axis-label">{{ month }}</text>{% endfor %}
-    {% for series in internal_series %}<polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>{% endfor %}
+  <div class="trends-svg-wrap"><svg viewBox="0 0 760 320" role="img" aria-label="Internal accuracy monthly trend" class="accuracy-trend-svg">
+    {% for tick in range(0,101,10) %}<line x1="58" x2="730" y1="{{ 270-tick*2.25 }}" y2="{{ 270-tick*2.25 }}" class="chart-gridline"/><text x="47" y="{{ 274-tick*2.25 }}" text-anchor="end" class="chart-axis-label">{{ tick }}%</text>{% endfor %}
+    <line x1="58" x2="730" y1="{{ 270-97*2.25 }}" y2="{{ 270-97*2.25 }}" class="chart-targetline"/>
+    <text x="726" y="{{ 270-97*2.25-7 }}" text-anchor="end" class="chart-target-label">97% TARGET</text>
+    {% for month in month_labels %}<text x="{{ 65+loop.index0*60 }}" y="300" text-anchor="middle" class="chart-axis-label">{{ month }}</text>{% endfor %}
+    {% for series in internal_series %}<polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>{% for point in series.markers %}<circle cx="{{ point.x }}" cy="{{ point.y }}" r="5" fill="{{ series.color }}" stroke="#fff" stroke-width="2"><title>{{ series.label }} · {{ point.month }}: {{ point.value }}%</title></circle>{% endfor %}{% endfor %}
   </svg></div>
   <div class="trend-legend">{% for series in internal_series %}<span><i style="background:{{ series.color }}"></i>{{ series.label }}</span>{% endfor %}</div>
   {% else %}<div class="empty-state"><strong>No Internal accuracy data</strong><span>Import an Internal workbook for this project, site, and year.</span></div>{% endif %}
@@ -42,11 +44,13 @@
 <section class="panel trends-panel">
   <div class="panel-heading"><div><h2>External Accuracy Trend</h2><p>Monthly weighted average · Target 95%</p></div><span class="trend-target external-target">95% TARGET</span></div>
   {% if external_wc_series or external_woc_series %}
-  <div class="trends-svg-wrap"><svg viewBox="0 0 740 190" role="img" aria-label="External accuracy monthly trend">
-    {% for tick in [100,95,90,85,80,75,70,65,60,50,0] %}<line x1="38" x2="710" y1="{{ 165-tick*1.35 }}" y2="{{ 165-tick*1.35 }}" stroke="#edf1f6"/><text x="31" y="{{ 169-tick*1.35 }}" text-anchor="end" class="chart-axis-label">{{ tick }}%</text>{% endfor %}
-    {% for month in month_labels %}<text x="{{ 42+loop.index0*60 }}" y="184" text-anchor="middle" class="chart-axis-label">{{ month }}</text>{% endfor %}
-    {% for series in external_wc_series %}<polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>{% endfor %}
-    {% for series in external_woc_series %}<polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="2" stroke-dasharray="6 4" stroke-linecap="round" stroke-linejoin="round" opacity=".8"/>{% endfor %}
+  <div class="trends-svg-wrap"><svg viewBox="0 0 760 320" role="img" aria-label="External accuracy monthly trend" class="accuracy-trend-svg">
+    {% for tick in range(0,101,10) %}<line x1="58" x2="730" y1="{{ 270-tick*2.25 }}" y2="{{ 270-tick*2.25 }}" class="chart-gridline"/><text x="47" y="{{ 274-tick*2.25 }}" text-anchor="end" class="chart-axis-label">{{ tick }}%</text>{% endfor %}
+    <line x1="58" x2="730" y1="{{ 270-95*2.25 }}" y2="{{ 270-95*2.25 }}" class="chart-targetline"/>
+    <text x="726" y="{{ 270-95*2.25-7 }}" text-anchor="end" class="chart-target-label">95% TARGET</text>
+    {% for month in month_labels %}<text x="{{ 65+loop.index0*60 }}" y="300" text-anchor="middle" class="chart-axis-label">{{ month }}</text>{% endfor %}
+    {% for series in external_wc_series %}<polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>{% for point in series.markers %}<circle cx="{{ point.x }}" cy="{{ point.y }}" r="5" fill="{{ series.color }}" stroke="#fff" stroke-width="2"><title>{{ series.label }} · {{ point.month }} WC: {{ point.value }}%</title></circle>{% endfor %}{% endfor %}
+    {% for series in external_woc_series %}<polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="2.5" stroke-dasharray="7 5" stroke-linecap="round" stroke-linejoin="round" opacity=".85"/>{% for point in series.markers %}<circle cx="{{ point.x }}" cy="{{ point.y }}" r="4" fill="#fff" stroke="{{ series.color }}" stroke-width="2"><title>{{ series.label }} · {{ point.month }} WOC: {{ point.value }}%</title></circle>{% endfor %}{% endfor %}
   </svg></div>
   <div class="trend-legend">{% for series in external_wc_series %}<span><i style="background:{{ series.color }}"></i>{{ series.label }} · WC</span>{% endfor %}{% for series in external_woc_series %}<span><i style="background:{{ series.color }};border-radius:2px"></i>{{ series.label }} · WOC</span>{% endfor %}</div>
   {% else %}<div class="empty-state"><strong>No External accuracy data</strong><span>Import an External workbook for this project, site, and year.</span></div>{% endif %}
