@@ -24,9 +24,9 @@
   </form>
 </section>
 
-{% set billed_total = rows | sum(attribute='billed_processed') %}
-{% set audited_total = rows | sum(attribute='audited') %}
-{% set error_total = rows | sum(attribute='error_count') %}
+{% set billed_total = rows | map(attribute='billed_processed') | map('default', 0, true) | sum %}
+{% set audited_total = rows | map(attribute='audited') | map('default', 0, true) | sum %}
+{% set error_total = rows | map(attribute='error_count') | map('default', 0, true) | sum %}
 {% set external_latest = (rows | selectattr('external_accuracy_wc', 'ne', none) | list | last) %}
 {% set internal_latest = (rows | selectattr('internal_accuracy', 'ne', none) | list | last) %}
 <section class="stat-grid">
