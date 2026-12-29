@@ -714,6 +714,9 @@ def build_monthly_report_data(project_id, site, year, month):
             details = rec["source_details"] or {}
             for key, value in details.items():
                 normalized = str(key).strip().upper()
+                # Monthly Reports field-error section is limited to ZB columns.
+                if not normalized.startswith("ZB"):
+                    continue
                 if normalized in excluded or not re.search(r"[A-Z]", normalized):
                     continue
                 try:
