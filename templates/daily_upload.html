@@ -2,33 +2,33 @@
 {% block title %}{{ source_type }} Daily Upload · Running Accuracy Monitor{% endblock %}
 {% block content %}
 <section class="page-heading">
-  <div><div class="eyebrow">DAILY SOURCE IMPORT</div><h1>{{ source_type|title }} Upload</h1><p>Upload one daily summary workbook. Each row should represent one project and work date.</p></div>
+  <div><div class="eyebrow">DAILY SOURCE IMPORT</div><h1>{{ source_type|title }} Upload</h1><p>Upload biller-level daily data. Each row must represent one biller, project, and work date.</p></div>
   <span class="subtle-tag">{{ source_type }} WORKBOOK</span>
 </section>
 {% with messages = get_flashed_messages(with_categories=true) %}
   {% for category, message in messages %}<div class="notice notice-{{ category }}" style="margin-bottom:12px">{{ message }}</div>{% endfor %}
 {% endwith %}
 <section class="panel">
-  <div class="panel-heading"><div><h2>Upload daily {{ source_type|title }} workbook</h2><p>Excel .xlsx or OpenDocument .ods · Maximum 10 MB · Up to 500 rows</p></div></div>
+  <div class="panel-heading"><div><h2>Upload {{ source_type|title }} biller workbook</h2><p>Excel .xlsx or OpenDocument .ods · Maximum 10 MB · Up to 500 rows</p></div></div>
   <form method="post" enctype="multipart/form-data" class="upload-form">
     <label for="workbook">Choose workbook</label>
     <input id="workbook" name="workbook" type="file" accept=".xlsx,.ods" required>
-    <p class="notice">Required columns: Project, Date, Billed Processed, Audited, Error. Column order can vary. Project names must match the project list.</p>
+    <p class="notice">Required columns: Biller, Project, Date, Billed Processed, Audited, Error. Use one row per biller per project per date. Column order can vary. Project names must match the project list.</p>
     <button class="primary-button" type="submit">Validate & Preview</button>
   </form>
 </section>
 {% if preview %}
 <section class="panel">
-  <div class="panel-heading"><div><h2>Import preview</h2><p>{{ filename }} · {{ preview|length }} daily row(s)</p></div><span class="subtle-tag">READY TO CONFIRM</span></div>
+  <div class="panel-heading"><div><h2>Import preview</h2><p>{{ filename }} · {{ preview|length }} biller row(s)</p></div><span class="subtle-tag">READY TO CONFIRM</span></div>
   <div class="table-wrap"><table>
-    <thead><tr><th>WORK DATE</th><th>PROJECT</th><th>BILLED PROCESSED</th><th>AUDITED</th><th>ERROR</th></tr></thead>
-    <tbody>{% for row in preview %}<tr><td>{{ row.work_date }}</td><td>{{ row.project }}</td><td>{{ row.billed_processed }}</td><td>{{ row.audited }}</td><td>{{ row.error_count }}</td></tr>{% endfor %}</tbody>
+    <thead><tr><th>WORK DATE</th><th>BILLER</th><th>PROJECT</th><th>BILLED PROCESSED</th><th>AUDITED</th><th>ERROR</th></tr></thead>
+    <tbody>{% for row in preview %}<tr><td>{{ row.work_date }}</td><td>{{ row.biller_name }}</td><td>{{ row.project }}</td><td>{{ row.billed_processed }}</td><td>{{ row.audited }}</td><td>{{ row.error_count }}</td></tr>{% endfor %}</tbody>
   </table></div>
   <form method="post" action="{{ url_for('confirm_daily_upload', source_type=source_type) }}" class="upload-actions">
     <button class="primary-button" type="submit">Confirm Import</button>
     <a href="{{ url_for('daily_upload', source_type=source_type) }}" class="secondary-button">Cancel / Upload Another</a>
   </form>
-  <div class="notice" style="margin-top:12px"><strong>Duplicate protection:</strong> Re-importing the same Project + Date + source type updates that daily record instead of adding a duplicate.</div>
+  <div class="notice" style="margin-top:12px"><strong>Duplicate protection:</strong> The unique key is Project + Source + Date + Biller. Re-importing one biller updates only that biller and does not overwrite other billers.</div>
 </section>
 {% endif %}
 {% endblock %}
