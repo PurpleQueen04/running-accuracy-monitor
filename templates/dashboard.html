@@ -2,7 +2,11 @@
 {% block title %}Dashboard · Running Accuracy Monitor{% endblock %}
 {% block content %}
 <section class="page-heading">
-  <div><div class="eyebrow">OVERVIEW</div><h1>Dashboard</h1><p>Monthly billing accuracy performance across your projects.</p></div>
+  <div>
+    <div class="eyebrow">MANAGEMENT OVERVIEW</div>
+    <h1>Dashboard</h1>
+    <p>Performance snapshot, accuracy trends, and areas that need attention.</p>
+  </div>
   <form class="filters" method="get">
     <label>PROJECT
       <select name="project_id" onchange="this.form.submit()">
@@ -24,61 +28,112 @@
   </form>
 </section>
 
-{% set billed_total = rows | map(attribute='billed_processed') | map('default', 0, true) | sum %}
-{% set audited_total = rows | map(attribute='audited') | map('default', 0, true) | sum %}
-{% set error_total = rows | map(attribute='error_count') | map('default', 0, true) | sum %}
-{% set external_latest = (rows | selectattr('external_accuracy_wc', 'ne', none) | list | last) %}
-{% set internal_latest = (rows | selectattr('internal_accuracy', 'ne', none) | list | last) %}
-<section class="stat-grid">
-  <article class="stat-card"><div class="stat-label">BILLED PROCESSED</div><div class="stat-value">{{ billed_total|default(0)|round(0)|int if rows else '—' }}</div><div class="stat-note">Total for {{ year }}</div></article>
-  <article class="stat-card"><div class="stat-label">AUDITED</div><div class="stat-value">{{ audited_total|default(0)|round(0)|int if rows else '—' }}</div><div class="stat-note">Total for {{ year }}</div></article>
-  <article class="stat-card"><div class="stat-label">ERROR</div><div class="stat-value">{{ error_total|default(0)|round(0)|int if rows else '—' }}</div><div class="stat-note">Total for {{ year }}</div></article>
-  <article class="stat-card accent-card"><div class="stat-label">EXTERNAL ACCURACY</div><div class="stat-value">{% if external_latest %}{{ '%.2f'|format(external_latest.external_accuracy_wc|float) }}%{% else %}—{% endif %}</div><div class="stat-note">Latest available month · WC</div></article>
-  <article class="stat-card accent-card"><div class="stat-label">INTERNAL ACCURACY</div><div class="stat-value">{% if internal_latest %}{{ '%.2f'|format(internal_latest.internal_accuracy|float) }}%{% else %}—{% endif %}</div><div class="stat-note">Latest available month</div></article>
+<section class="dashboard-kpis">
+  <article class="stat-card"><div class="stat-label">BILLED PROCESSED</div><div class="stat-value">{{ totals.billed|round(0)|int if totals.billed else '—' }}</div><div class="stat-note">Total · {{ year }}</div></article>
+  <article class="stat-card"><div class="stat-label">AUDITED</div><div class="stat-value">{{ totals.audited|round(0)|int if totals.audited else '—' }}</div><div class="stat-note">Total · {{ year }}</div></article>
+  <article class="stat-card"><div class="stat-label">ERRORS</div><div class="stat-value">{{ totals.errors|round(0)|int if totals.errors else '—' }}</div><div class="stat-note">Total · {{ year }}</div></article>
+  <article class="stat-card"><div class="stat-label">DISPUTES</div><div class="stat-value">{{ totals.disputes|round(0)|int if totals.disputes else '—' }}</div><div class="stat-note">Total · {{ year }}</div></article>
+  <article class="stat-card accent-card"><div class="stat-label">BELOW-TARGET ITEMS</div><div class="stat-value">{{ below_target|length }}</div><div class="stat-note">Based on latest available accuracy</div></article>
 </section>
 
-<section class="panel">
-  <div class="panel-heading"><div><h2>Monthly Running Accuracy</h2><p>January – December {{ year }}</p></div><span class="subtle-tag">PROJECT SUMMARY</span></div>
-  {% if project_id %}
+{% if selected_project %}
+<section class="accuracy-strip">
+  {% set latest_wc = (selected_rows | selectattr('external_accuracy_wc', 'ne', none) | list | last) %}
+  {% set latest_woc = (selected_rows | selectattr('external_accuracy_woc', 'ne', none) | list | last) %}
+  {% set latest_internal = (selected_rows | selectattr('internal_accuracy', 'ne', none) | list | last) %}
+  <article><span>EXTERNAL ACCURACY · WC</span><strong>{% if latest_wc %}{{ '%.2f'|format(latest_wc.external_accuracy_wc|float) }}%{% else %}—{% endif %}</strong><small>Latest available month</small></article>
+  <article><span>EXTERNAL ACCURACY · WOC</span><strong>{% if latest_woc %}{{ '%.2f'|format(latest_woc.external_accuracy_woc|float) }}%{% else %}—{% endif %}</strong><small>Latest available month</small></article>
+  <article><span>INTERNAL ACCURACY</span><strong>{% if latest_internal %}{{ '%.2f'|format(latest_internal.internal_accuracy|float) }}%{% else %}—{% endif %}</strong><small>Latest available month</small></article>
+</section>
+{% else %}
+<div class="notice"><strong>Accuracy comparison:</strong> Accuracy percentages are kept separate by project. The dashboard does not calculate a combined average across projects.</div>
+{% endif %}
+
+<div class="dashboard-two-col">
+  <section class="panel dashboard-panel">
+    <div class="panel-heading">
+      <div><h2>Accuracy Trend</h2><p>{% if selected_project %}{{ selected_project.name }} · {% else %}External WC by project · {% endif %}{{ year }}</p></div>
+      <span class="subtle-tag">MONTHLY TREND</span>
+    </div>
+    {% if trend_series %}
+    <div class="trend-chart-wrap">
+      <svg class="trend-chart" viewBox="0 0 760 190" role="img" aria-label="Monthly accuracy trend chart">
+        {% for tick in [100,90,80,70,60,50] %}
+          <line x1="36" x2="718" y1="{{ 150 - tick * 1.35 }}" y2="{{ 150 - tick * 1.35 }}" stroke="#e9edf5" stroke-width="1"/>
+          <text x="27" y="{{ 154 - tick * 1.35 }}" text-anchor="end" class="chart-axis-label">{{ tick }}%</text>
+        {% endfor %}
+        {% for month in month_labels %}
+          <text x="{{ 36 + loop.index0 * 62 }}" y="178" text-anchor="middle" class="chart-axis-label">{{ month }}</text>
+        {% endfor %}
+        {% for series in trend_series %}
+          <polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+        {% endfor %}
+      </svg>
+    </div>
+    <div class="trend-legend">
+      {% for series in trend_series %}
+        <span><i style="background:{{ series.color }}"></i>{{ series.label }}</span>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state"><strong>No accuracy trend available</strong><span>Import data for the selected project, site, and year to display the trend.</span></div>
+    {% endif %}
+  </section>
+
+  <section class="panel dashboard-panel">
+    <div class="panel-heading">
+      <div><h2>Below Target Summary</h2><p>Latest available accuracy against target</p></div>
+      <span class="subtle-tag">NEEDS ATTENTION</span>
+    </div>
+    {% if below_target %}
+    <div class="attention-list">
+      {% for item in below_target %}
+      <div class="attention-row">
+        <div><strong>{{ item.project }}{% if item.site != 'All Sites' %} · {{ item.site }}{% endif %}</strong><span>{{ item.metric }}</span></div>
+        <div class="attention-values"><b>{{ '%.2f'|format(item.value) }}%</b><small>Target {{ '%.2f'|format(item.target) }}%</small></div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state"><strong>No below-target records found</strong><span>There are no available accuracy values below the configured target for this selection.</span></div>
+    {% endif %}
+  </section>
+</div>
+
+<section class="panel dashboard-panel comparison-panel">
+  <div class="panel-heading">
+    <div><h2>{% if selected_project %}Site Performance{% else %}Project Performance{% endif %}</h2><p>{% if selected_project %}{{ selected_project.name }} · {% else %}Latest available accuracy for each project · {% endif %}{{ year }}</p></div>
+    <span class="subtle-tag">PROJECT / SITE COMPARISON</span>
+  </div>
+  {% if comparison_rows %}
   <div class="table-wrap">
-    <table class="matrix-table">
-      <thead>
-        <tr>
-          <th>METRIC</th>
-          {% set months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'] %}
-          {% for month in months %}<th>{{ month }}</th>{% endfor %}
-        </tr>
-      </thead>
+    <table class="comparison-table">
+      <thead><tr>
+        <th>{% if selected_project %}SITE{% else %}PROJECT{% endif %}</th>
+        <th>BILLED</th><th>AUDITED</th><th>ERRORS</th><th>DISPUTES</th>
+        <th>EXTERNAL WC</th><th>EXTERNAL WOC</th><th>INTERNAL</th><th>STATUS</th>
+      </tr></thead>
       <tbody>
-        {% set metrics = [
-          ('Billed Processed', 'billed_processed', false),
-          ('Audited', 'audited', false),
-          ('Error', 'error_count', false),
-          ('Disputes', 'disputes', false),
-          ('External Accuracy - WC', 'external_accuracy_wc', true),
-          ('External Accuracy - WOC', 'external_accuracy_woc', true),
-          ('Internal Accuracy', 'internal_accuracy', true)
-        ] %}
-        {% for label, key, is_pct in metrics %}
+        {% for item in comparison_rows %}
         <tr>
-          <td class="month">{{ label }}</td>
-          {% for month_num in range(1,13) %}
-            {% set row = (rows | selectattr('report_month', 'equalto', month_num) | list | first) %}
-            <td>{% if row and row[key] is not none %}{% if is_pct %}{{ '%.2f'|format(row[key]|float) }}%{% else %}{{ row[key]|float|round(0)|int }}{% endif %}{% else %}—{% endif %}</td>
-          {% endfor %}
+          <td class="month">{% if selected_project %}{{ item.site }}{% else %}{{ item.project }}{% endif %}</td>
+          <td>{{ item.billed|round(0)|int if item.billed else '—' }}</td>
+          <td>{{ item.audited|round(0)|int if item.audited else '—' }}</td>
+          <td>{{ item.errors|round(0)|int if item.errors else '—' }}</td>
+          <td>{{ item.disputes|round(0)|int if item.disputes else '—' }}</td>
+          <td>{% if item.external_wc is not none %}{{ '%.2f'|format(item.external_wc) }}%{% else %}—{% endif %}</td>
+          <td>{% if item.external_woc is not none %}{{ '%.2f'|format(item.external_woc) }}%{% else %}—{% endif %}</td>
+          <td>{% if item.internal is not none %}{{ '%.2f'|format(item.internal) }}%{% else %}—{% endif %}</td>
+          <td>{% if not item.has_data %}<span class="status-neutral">NO DATA</span>{% elif item.external_below or item.woc_below or item.internal_below %}<span class="status-warning">BELOW TARGET</span>{% else %}<span class="status-good">ON TARGET</span>{% endif %}</td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
   {% else %}
-  <div class="empty-state">
-    <div class="empty-icon">⌕</div>
-    <strong>Select a project to view Dashboard results</strong>
-    <span>Choose a project and site above to display the monthly metrics.</span>
-  </div>
+  <div class="empty-state"><strong>No comparison data available</strong><span>Choose another project, site, or year.</span></div>
   {% endif %}
-  {% if project_id and not rows %}<div class="empty-state"><div class="empty-icon">▤</div><strong>No records for {{ year }}</strong><span>No imported records match this project and site selection.</span></div>{% endif %}
 </section>
-<div class="notice"><strong>Data integrity:</strong> Blank values mean no source data has been imported. No sample figures or assumed internal accuracy calculations are displayed.</div>
+
+<div class="notice"><strong>Data integrity:</strong> Volume totals are summed from imported records. Accuracy percentages are shown per project/site and are not averaged across different projects. Blank values mean no source data is available.</div>
 {% endblock %}
