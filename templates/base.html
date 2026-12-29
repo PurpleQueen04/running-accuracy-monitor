@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 <body>
-  <aside class="sidebar">
+  {% if current_account %}<aside class="sidebar">
     <div class="brand"><span class="brand-mark">RA</span><span>Running Accuracy<br><small>MONITOR</small></span></div>
     <div class="nav-label">WORKSPACE</div>
     <a class="nav-item {% if request.endpoint == 'dashboard' %}active{% endif %}" href="/">▦ <span>Dashboard</span></a>
@@ -23,13 +23,13 @@
     <a class="nav-item {% if request.endpoint == 'daily_upload' and request.view_args.source_type == 'INTERNAL' %}active{% endif %}" href="{{ url_for('daily_upload', source_type='INTERNAL') }}">⇧ <span>Upload Internal</span></a>
     <a class="nav-item {% if request.endpoint == 'daily_upload' and request.view_args.source_type == 'EXTERNAL' %}active{% endif %}" href="{{ url_for('daily_upload', source_type='EXTERNAL') }}">⇧ <span>Upload External</span></a>
     <a class="nav-item {% if request.endpoint == 'daily_import_history' %}active{% endif %}" href="{{ url_for('daily_import_history') }}">◷ <span>Import History</span></a>
-    <a class="nav-item disabled" href="#">⚙ <span>Project Management</span></a>
+    {% if current_account.role == "admin" %}<a class="nav-item {% if request.endpoint == "accounts" %}active{% endif %}" href="{{ url_for('accounts') }}">⚙ <span>Account Management</span></a>{% endif %}
     <div class="sidebar-footer"><span class="status-dot"></span> Standalone workspace</div>
-  </aside>
-  <main class="main">
+  </aside>{% endif %}
+  <main class="main" {% if not current_account %}style="margin-left:0;max-width:1100px;margin-right:auto;margin-left:auto"{% endif %}>
     <header class="topbar">
       <div><div class="eyebrow">BILLING QUALITY ANALYTICS</div><div class="top-title">Running Accuracy Monitor</div></div>
-      <div class="top-right"><span class="db-pill"><i></i> {{ db_status }}</span><div class="avatar">A</div></div>
+      <div class="top-right"><span class="db-pill"><i></i> {{ db_status }}</span>{% if current_account %}<span class="account-label">{{ current_account.full_name }} · {{ current_account.role|upper }}</span><a class="secondary-button" href="{{ url_for('logout') }}">Log out</a>{% endif %}<div class="avatar">{{ current_account.full_name[0]|upper if current_account else "RA" }}</div></div>
     </header>
     {% block content %}{% endblock %}
     <footer>Running Accuracy Monitor <span>·</span> Independent project workspace</footer>
