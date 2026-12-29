@@ -676,26 +676,28 @@ def biller_classification():
                 project_ids = [int(p["id"]) for p in projects]
                 if project_ids:
                     rows = conn.execute(text("""
-                        SELECT DISTINCT ON (d.project_id, COALESCE(d.site, ''), lower(d.biller_name))
-                            d.project_id, p.name AS project_name, d.site, d.biller_name,
-                            COALESCE(NULLIF(BTRIM(d.source_details ->> 'Biller Display Name'), ''), d.biller_name) AS display_name,
-                            NULLIF(BTRIM(d.source_details ->> 'BILLER CLASSIFICATION'), '') AS classification,
-                            d.work_date AS effective_date, d.imported_at
-                        FROM daily_biller_accuracy d
-                        JOIN projects p ON p.id = d.project_id
-                        WHERE d.source_type = 'EXTERNAL'
-                          AND d.project_id = ANY(:project_ids)
-                          AND NULLIF(BTRIM(d.source_details ->> 'BILLER CLASSIFICATION'), '') IS NOT NULL
-                          AND (:project_id IS NULL OR d.project_id = :project_id)
-                          AND (CAST(:site AS VARCHAR) IS NULL OR d.site = CAST(:site AS VARCHAR))
-                          AND (
-                              CAST(:search AS VARCHAR) = ''
-                              OR d.biller_name ILIKE :search_like
-                              OR COALESCE(d.source_details ->> 'Biller Display Name', '') ILIKE :search_like
-                              OR d.source_details ->> 'BILLER CLASSIFICATION' ILIKE :search_like
-                          )
-                        ORDER BY d.project_id, COALESCE(d.site, ''), lower(d.biller_name),
-                                 d.work_date DESC, d.imported_at DESC
+                        WITH latest AS (
+                            SELECT DISTINCT ON (d.project_id, COALESCE(d.site, ''), lower(d.biller_name))
+                                d.project_id, p.name AS project_name, d.site, d.biller_name,
+                                COALESCE(NULLIF(BTRIM(d.source_details ->> 'Biller Display Name'), ''), d.biller_name) AS display_name,
+                                NULLIF(BTRIM(d.source_details ->> 'BILLER CLASSIFICATION'), '') AS classification,
+                                d.work_date AS effective_date, d.imported_at
+                            FROM daily_biller_accuracy d
+                            JOIN projects p ON p.id = d.project_id
+                            WHERE d.source_type = 'EXTERNAL'
+                              AND d.project_id = ANY(:project_ids)
+                              AND NULLIF(BTRIM(d.source_details ->> 'BILLER CLASSIFICATION'), '') IS NOT NULL
+                              AND (:project_id IS NULL OR d.project_id = :project_id)
+                              AND (CAST(:site AS VARCHAR) IS NULL OR d.site = CAST(:site AS VARCHAR))
+                            ORDER BY d.project_id, COALESCE(d.site, ''), lower(d.biller_name),
+                                     d.work_date DESC, d.imported_at DESC
+                        )
+                        SELECT * FROM latest
+                        WHERE :search = ''
+                           OR biller_name ILIKE :search_like
+                           OR display_name ILIKE :search_like
+                           OR classification ILIKE :search_like
+                        ORDER BY project_name, site, display_name
                     """), {"project_ids":project_ids,"project_id":project_id,"site":site,
                            "search":search,"search_like":f"%{search}%"}).mappings().all()
                     counts={}
