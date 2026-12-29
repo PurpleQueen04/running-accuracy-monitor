@@ -201,3 +201,40 @@ footer{padding:25px;color:#95a2b3;font-size:10px}
 .monthly-bar-empty{font-size:9px;color:#a0aaba;padding:1px 0}
 .target-legend-dot{width:2px!important;height:11px!important;border-radius:2px!important;background:#d69a37;display:inline-block}
 @media(max-width:760px){.trend-latest-grid{padding-left:14px;padding-right:14px}.monthly-bars{padding-left:14px;padding-right:14px}.monthly-bar-row{grid-template-columns:38px minmax(0,1fr);gap:8px}.monthly-bar-item{grid-template-columns:minmax(50px,1fr) 49px}.trend-latest-card strong{font-size:18px}}
+
+/* Branded split-screen sign-in */
+.auth-main{margin-left:0!important;max-width:none!important;padding:0!important;min-height:100vh;background:#f2f6f8}
+.login-page{min-height:100vh;display:grid;grid-template-columns:minmax(0,1fr) minmax(420px,1fr);background:#f2f6f8}
+.login-brand-panel{background:#142c46;color:#fff;padding:clamp(30px,5vw,70px);display:flex;flex-direction:column;justify-content:space-between;min-height:100vh;position:relative;overflow:hidden}
+.login-brand-panel:after{content:"";position:absolute;width:420px;height:420px;border:1px solid rgba(67,197,158,.13);border-radius:50%;right:-190px;bottom:-210px;box-shadow:0 0 0 35px rgba(67,197,158,.035),0 0 0 75px rgba(67,197,158,.025);pointer-events:none}
+.login-brand{display:flex;align-items:center;gap:12px;font-size:12px;font-weight:750;letter-spacing:1.05px;line-height:1.45}
+.login-brand small{display:block;color:#a9c1d4;font-size:9px;letter-spacing:2px;font-weight:600}
+.login-brand-mark{width:42px;height:42px;display:grid;place-items:center;background:#43c59e;color:#142c46;border-radius:11px;font-size:17px;font-weight:800;letter-spacing:-.5px}
+.login-brand-content{width:min(100%,490px);margin:auto 0;padding:55px 0;position:relative;z-index:1}
+.login-kicker{font-size:9px;font-weight:750;letter-spacing:2px;color:#43c59e;margin-bottom:17px}
+.login-brand-content h1{font-size:clamp(32px,4vw,49px);line-height:1.12;letter-spacing:-1.7px;margin:0 0 17px;color:#fff}
+.login-brand-content>p{font-size:14px;line-height:1.8;color:#c1d0df;max-width:410px;margin:0}
+.login-chart-card{margin-top:38px;background:#203d5b;border:1px solid rgba(255,255,255,.08);border-radius:15px;padding:19px 20px 15px;max-width:430px}
+.login-chart-label{font-size:8px;font-weight:750;letter-spacing:1.4px;color:#b7c9d9}
+.login-chart-bars{height:100px;display:flex;align-items:end;gap:10px;padding:17px 2px 0}
+.login-chart-bars span{flex:1;background:linear-gradient(180deg,#63d8b2,#43c59e);border-radius:5px 5px 2px 2px;opacity:.92}
+.login-chart-caption{display:flex;justify-content:space-between;align-items:center;border-top:1px solid rgba(255,255,255,.1);padding-top:12px;margin-top:10px;font-size:9px;color:#c1d0df}
+.login-chart-caption strong{color:#63d8b2;font-weight:650}
+.login-brand-footer{font-size:10px;color:#9db3c7;position:relative;z-index:1}
+.login-form-panel{display:flex;flex-direction:column;justify-content:center;align-items:center;padding:40px clamp(24px,6vw,90px);min-width:0}
+.login-form-card{width:min(100%,420px);background:#fff;border:1px solid #e8edf2;border-radius:18px;padding:clamp(27px,4vw,43px);box-shadow:0 18px 55px rgba(24,48,76,.08)}
+.login-secure-label{display:flex;align-items:center;gap:8px;font-size:9px;letter-spacing:1.4px;font-weight:750;color:#78889a}
+.login-secure-label span{width:7px;height:7px;border-radius:50%;background:#43c59e;box-shadow:0 0 0 4px #e8f8f2}
+.login-form-card h2{font-size:31px;letter-spacing:-1px;color:#172b45;margin:20px 0 7px}
+.login-subtitle{font-size:12px;color:#7c8999;margin:0 0 28px}
+.login-form-card .auth-form{gap:19px;margin-top:0}
+.login-form-card .auth-form label{display:flex;flex-direction:column;gap:8px;font-size:9px;font-weight:750;letter-spacing:1px;color:#52647a}
+.login-form-card .auth-form input{width:100%;height:46px;margin:0;padding:0 13px;border:1px solid #dfe6ed;border-radius:8px;background:#fff;font:500 12px Inter,Arial,sans-serif;color:#203650;letter-spacing:0;outline:none;transition:border-color .15s,box-shadow .15s}
+.login-form-card .auth-form input:focus{border-color:#43c59e;box-shadow:0 0 0 3px rgba(67,197,158,.14)}
+.login-form-card .auth-form input::placeholder{color:#a4afbb;font-weight:400}
+.login-submit{width:100%;height:47px;margin-top:3px;background:#43c59e!important;color:#142c46!important;border:0;border-radius:8px;font-size:12px;font-weight:750;display:flex;justify-content:center;align-items:center;gap:9px;box-shadow:0 7px 15px rgba(67,197,158,.2);cursor:pointer}
+.login-submit:hover{background:#35b88f!important;transform:translateY(-1px)}
+.login-authorized{text-align:center;color:#9aa6b4;font-size:9px;margin-top:19px}
+.login-mobile-footer{display:none;color:#8b99a8;font-size:10px;margin-top:22px}
+@media(max-width:900px){.login-page{grid-template-columns:minmax(0,.9fr) minmax(380px,1.1fr)}.login-brand-panel{padding:32px}.login-brand-content h1{font-size:35px}.login-form-panel{padding:30px}}
+@media(max-width:680px){.login-page{grid-template-columns:1fr}.login-brand-panel{min-height:auto;padding:22px 24px 25px}.login-brand-content{padding:35px 0 12px;margin:0}.login-brand-content h1{font-size:30px}.login-brand-content>p{font-size:12px}.login-chart-card{display:none}.login-brand-footer{display:none}.login-form-panel{padding:30px 20px 35px}.login-form-card{padding:27px 23px}.login-form-card h2{font-size:27px}.login-mobile-footer{display:block}}

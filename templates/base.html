@@ -27,13 +27,13 @@
     {% if current_account.role == "admin" %}<a class="nav-item {% if request.endpoint == "accounts" %}active{% endif %}" href="{{ url_for('accounts') }}">⚙ <span>Account Management</span></a>{% endif %}
     <div class="sidebar-footer"><span class="status-dot"></span> Standalone workspace</div>
   </aside>{% endif %}
-  <main class="main" {% if not current_account %}style="margin-left:0;max-width:1100px;margin-right:auto;margin-left:auto"{% endif %}>
-    <header class="topbar">
+  <main class="main {% if not current_account %}auth-main{% endif %}">
+    {% if current_account %}<header class="topbar">
       <div><div class="eyebrow">BILLING QUALITY ANALYTICS</div><div class="top-title">Running Accuracy Monitor</div></div>
       <div class="top-right"><span class="db-pill"><i></i> {{ db_status }}</span>{% if current_account %}<span class="account-label">{{ current_account.full_name }} · {{ current_account.role|upper }}</span><a class="secondary-button" href="{{ url_for('logout') }}">Log out</a>{% endif %}<div class="avatar">{{ current_account.full_name[0]|upper if current_account else "RA" }}</div></div>
-    </header>
+    </header>{% endif %}
     {% block content %}{% endblock %}
-    <footer>Running Accuracy Monitor <span>·</span> Fath Cabidog</footer>
+    {% if current_account %}<footer>Running Accuracy Monitor <span>·</span> Fath Cabidog</footer>{% endif %}
   </main>
 </body>
 </html>

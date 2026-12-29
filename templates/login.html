@@ -1,8 +1,40 @@
 {% extends "base.html" %}
 {% block title %}Sign in · Running Accuracy Monitor{% endblock %}
 {% block content %}
-<section class="auth-wrap"><div class="auth-card"><div class="eyebrow">SECURE WORKSPACE</div><h1>Sign in</h1><p>Use your Running Accuracy Monitor account.</p>
-{% with messages = get_flashed_messages(with_categories=true) %}{% for category,message in messages %}<div class="notice notice-{{ category }}">{{ message }}</div>{% endfor %}{% endwith %}
-<form method="post" class="auth-form"><label>USERNAME<input name="username" autocomplete="username" required></label><label>PASSWORD<input type="password" name="password" autocomplete="current-password" required></label><button class="primary-button" type="submit">Sign in</button></form>
-</div></section>
+<section class="login-page">
+  <div class="login-brand-panel">
+    <div class="login-brand">
+      <span class="login-brand-mark">RA</span>
+      <span>RUNNING ACCURACY<small>MONITOR</small></span>
+    </div>
+    <div class="login-brand-content">
+      <div class="login-kicker">BILLING QUALITY ANALYTICS</div>
+      <h1>Smarter Billing.<br>Better Accuracy.</h1>
+      <p>Monitor performance, track accuracy, and manage billing quality in one workspace.</p>
+      <div class="login-chart-card">
+        <div class="login-chart-label">PERFORMANCE MONITORING</div>
+        <div class="login-chart-bars" aria-hidden="true">
+          {% for height in [35,52,43,70,58,82,66,92] %}<span style="height:{{ height }}%"></span>{% endfor %}
+        </div>
+        <div class="login-chart-caption"><span>Accuracy trends</span><strong>Live overview</strong></div>
+      </div>
+    </div>
+    <div class="login-brand-footer">© 2026 Fath Cabidog</div>
+  </div>
+  <div class="login-form-panel">
+    <div class="login-form-card">
+      <div class="login-secure-label"><span></span> SECURE WORKSPACE</div>
+      <h2>Welcome Back!</h2>
+      <p class="login-subtitle">Sign in to access your workspace.</p>
+      {% with messages = get_flashed_messages(with_categories=true) %}{% for category,message in messages %}<div class="notice notice-{{ category }}">{{ message }}</div>{% endfor %}{% endwith %}
+      <form method="post" class="auth-form">
+        <label>USERNAME<input name="username" autocomplete="username" placeholder="Enter your username" required></label>
+        <label>PASSWORD<input type="password" name="password" autocomplete="current-password" placeholder="Enter your password" required></label>
+        <button class="primary-button login-submit" type="submit">Sign in <span aria-hidden="true">→</span></button>
+      </form>
+      <div class="login-authorized">Authorized users only</div>
+    </div>
+    <div class="login-mobile-footer">© 2026 Fath Cabidog</div>
+  </div>
+</section>
 {% endblock %}
