@@ -10,6 +10,12 @@
         {% for p in projects %}<option value="{{ p.id }}" {% if project_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
       </select>
     </label>
+    <label>SITE
+      <select name="site" onchange="this.form.submit()">
+        <option value="" {% if not site %}selected{% endif %}>All Sites</option>
+        {% for s in sites %}<option value="{{ s }}" {% if site == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+      </select>
+    </label>
     <label>YEAR
       <select name="year" onchange="this.form.submit()">
         {% for y in range(2024, 2031) %}<option value="{{ y }}" {% if year == y %}selected{% endif %}>{{ y }}</option>{% endfor %}
