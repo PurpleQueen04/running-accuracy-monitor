@@ -40,34 +40,81 @@ def get_monthly_rows(project_id, year):
     if not engine or project_id is None:
         return []
     query = """
-        WITH month_keys AS (
+        WITH daily_biller_totals AS (
+            SELECT project_id, source_type, work_date,
+                   SUM(billed_processed) AS billed_processed,
+                   SUM(audited) AS audited,
+                   SUM(error_count) AS error_count
+            FROM daily_biller_accuracy
+            WHERE project_id = :project_id
+              AND EXTRACT(YEAR FROM work_date) = :year
+            GROUP BY project_id, source_type, work_date
+        ),
+        daily_source_totals AS (
+            SELECT project_id, source_type, work_date,
+                   billed_processed, audited, error_count
+            FROM daily_biller_totals
+            UNION ALL
+            SELECT d.project_id, d.source_type, d.work_date,
+                   d.billed_processed, d.audited, d.error_count
+            FROM daily_accuracy d
+            WHERE d.project_id = :project_id
+              AND EXTRACT(YEAR FROM d.work_date) = :year
+              AND NOT EXISTS (
+                  SELECT 1 FROM daily_biller_totals b
+                  WHERE b.project_id = d.project_id
+                    AND b.source_type = d.source_type
+                    AND b.work_date = d.work_date
+              )
+        ),
+        month_keys AS (
             SELECT report_month
             FROM monthly_metrics
             WHERE report_year = :year AND project_id = :project_id
             UNION
-            SELECT EXTRACT(MONTH FROM work_date)::INTEGER AS report_month
-            FROM daily_accuracy
-            WHERE project_id = :project_id
-              AND EXTRACT(YEAR FROM work_date) = :year
+            SELECT EXTRACT(MONTH FROM work_date)::INTEGER
+            FROM daily_source_totals
         )
         SELECT k.report_month,
-               m.billed_processed,
-               m.audited,
-               m.error_count,
+               COALESCE(
+                   (SELECT SUM(d.billed_processed) FROM daily_source_totals d
+                    WHERE d.source_type = 'EXTERNAL'
+                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month),
+                   (SELECT SUM(d.billed_processed) FROM daily_source_totals d
+                    WHERE d.source_type = 'INTERNAL'
+                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month),
+                   m.billed_processed
+               ) AS billed_processed,
+               COALESCE(
+                   (SELECT SUM(d.audited) FROM daily_source_totals d
+                    WHERE d.source_type = 'EXTERNAL'
+                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month),
+                   (SELECT SUM(d.audited) FROM daily_source_totals d
+                    WHERE d.source_type = 'INTERNAL'
+                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month),
+                   m.audited
+               ) AS audited,
+               COALESCE(
+                   (SELECT SUM(d.error_count) FROM daily_source_totals d
+                    WHERE d.source_type = 'EXTERNAL'
+                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month),
+                   (SELECT SUM(d.error_count) FROM daily_source_totals d
+                    WHERE d.source_type = 'INTERNAL'
+                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month),
+                   m.error_count
+               ) AS error_count,
                COALESCE((
                    SELECT CASE WHEN SUM(d.audited) = 0 THEN NULL
                                ELSE ((SUM(d.audited) - SUM(d.error_count)) / SUM(d.audited)) * 100 END
-                   FROM daily_accuracy d
-                   WHERE d.project_id = :project_id AND d.source_type = 'EXTERNAL'
-                     AND EXTRACT(YEAR FROM d.work_date) = :year
+                   FROM daily_source_totals d
+                   WHERE d.source_type = 'EXTERNAL'
                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month
                ), m.external_accuracy) AS external_accuracy,
                COALESCE((
                    SELECT CASE WHEN SUM(d.audited) = 0 THEN NULL
                                ELSE ((SUM(d.audited) - SUM(d.error_count)) / SUM(d.audited)) * 100 END
-                   FROM daily_accuracy d
-                   WHERE d.project_id = :project_id AND d.source_type = 'INTERNAL'
-                     AND EXTRACT(YEAR FROM d.work_date) = :year
+                   FROM daily_source_totals d
+                   WHERE d.source_type = 'INTERNAL'
                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month
                ), m.internal_accuracy) AS internal_accuracy
         FROM month_keys k
@@ -200,6 +247,24 @@ def ensure_daily_table(conn):
             UNIQUE (project_id, source_type, work_date)
         )
     """))
+    # New per-biller table is additive: existing daily_accuracy rows remain intact.
+    # Monthly reporting prefers biller-level rows for a date, falling back to legacy rows
+    # only when that source/date has no biller-level imports.
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS daily_biller_accuracy (
+            id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT NOT NULL REFERENCES projects(id),
+            source_type VARCHAR(10) NOT NULL CHECK (source_type IN ('INTERNAL','EXTERNAL')),
+            work_date DATE NOT NULL,
+            biller_name VARCHAR(120) NOT NULL,
+            billed_processed NUMERIC(14,2) NOT NULL,
+            audited NUMERIC(14,2) NOT NULL,
+            error_count NUMERIC(14,2) NOT NULL,
+            source_file VARCHAR(255) NOT NULL,
+            imported_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            UNIQUE (project_id, source_type, work_date, biller_name)
+        )
+    """))
     conn.execute(text("""
         CREATE TABLE IF NOT EXISTS daily_import_history (
             id BIGSERIAL PRIMARY KEY,
@@ -215,6 +280,7 @@ def ensure_daily_table(conn):
 
 
 HEADER_ALIASES = {
+    "biller": {"biller", "billername", "username", "user", "employee", "employee name", "name"},
     "project": {"project", "projectname", "account", "accountname"},
     "date": {"date", "workdate", "billingdate", "reportdate", "processdate"},
     "billed_processed": {"billedprocessed", "billed", "processed", "totalbilledprocessed"},
@@ -297,7 +363,7 @@ def parse_daily_workbook(file_storage):
         for key, accepted in aliases.items():
             if normalized in accepted and key not in positions:
                 positions[key] = index
-    required = ("project", "date", "billed_processed", "audited", "error_count")
+    required = ("biller", "project", "date", "billed_processed", "audited", "error_count")
     missing = [key for key in required if key not in positions]
     if missing:
         raise ValueError("Missing required columns: " + ", ".join(missing))
@@ -307,10 +373,14 @@ def parse_daily_workbook(file_storage):
         if not row or all(value is None or str(value).strip() == "" for value in row):
             continue
         try:
+            biller_name = str(row[positions["biller"]] or "").strip()
+            if not biller_name:
+                raise ValueError("Missing biller name")
             project_name = str(row[positions["project"]] or "").strip().upper()
             if not project_name:
                 raise ValueError("Missing project")
             parsed.append({
+                "biller_name": biller_name[:120],
                 "project": project_name,
                 "work_date": parse_work_date(row[positions["date"]]),
                 "billed_processed": parse_number(row[positions["billed_processed"]], "Billed Processed"),
@@ -325,7 +395,7 @@ def parse_daily_workbook(file_storage):
     if errors:
         raise ValueError(" | ".join(errors[:10]))
     if len(parsed) > 500:
-        raise ValueError("Maximum 500 daily summary rows per upload")
+        raise ValueError("Maximum 500 biller daily rows per upload")
     return parsed
 
 
@@ -349,7 +419,7 @@ def daily_upload(source_type):
     if request.method == "POST":
         upload = request.files.get("workbook")
         if not upload or not upload.filename:
-            flash("Choose an .xlsx workbook first.", "error")
+            flash("Choose an .xlsx or .ods workbook first.", "error")
         elif not upload.filename.lower().endswith((".xlsx", ".ods")):
             flash("Only .xlsx and .ods files are supported.", "error")
         else:
@@ -363,7 +433,7 @@ def daily_upload(source_type):
                     row["project_id"] = project_lookup[row["project"]]
                 session[f"daily_preview_{source_type}"] = rows
                 session[f"daily_filename_{source_type}"] = upload.filename[:255]
-                flash(f"Validated {len(rows)} daily project record(s). Review the preview, then confirm import.", "success")
+                flash(f"Validated {len(rows)} biller daily record(s). Review the preview, then confirm import.", "success")
             except Exception as exc:
                 flash(str(exc), "error")
 
@@ -388,11 +458,13 @@ def confirm_daily_upload(source_type):
             ensure_daily_table(conn)
             for row in rows:
                 conn.execute(text("""
-                    INSERT INTO daily_accuracy
-                      (project_id, source_type, work_date, billed_processed, audited, error_count, source_file)
+                    INSERT INTO daily_biller_accuracy
+                      (project_id, source_type, work_date, biller_name, billed_processed,
+                       audited, error_count, source_file)
                     VALUES
-                      (:project_id, :source_type, :work_date, :billed_processed, :audited, :error_count, :source_file)
-                    ON CONFLICT (project_id, source_type, work_date)
+                      (:project_id, :source_type, :work_date, :biller_name, :billed_processed,
+                       :audited, :error_count, :source_file)
+                    ON CONFLICT (project_id, source_type, work_date, biller_name)
                     DO UPDATE SET
                       billed_processed = EXCLUDED.billed_processed,
                       audited = EXCLUDED.audited,
@@ -404,12 +476,12 @@ def confirm_daily_upload(source_type):
                 INSERT INTO daily_import_history
                   (source_type, source_file, rows_read, rows_imported, status, notes)
                 VALUES (:source_type, :source_file, :rows_read, :rows_imported, 'SUCCESS',
-                        'Daily records inserted or updated by project and work date')
+                        'Biller records inserted or updated by project, source, work date, and biller')
             """), {"source_type": source_type, "source_file": filename,
                    "rows_read": len(rows), "rows_imported": len(rows)})
         session.pop(f"daily_preview_{source_type}", None)
         session.pop(f"daily_filename_{source_type}", None)
-        flash(f"Successfully imported {len(rows)} {source_type} daily record(s). Existing dates were updated, not duplicated.", "success")
+        flash(f"Successfully imported {len(rows)} {source_type} biller record(s). Re-importing the same biller/date updates that biller only.", "success")
     except SQLAlchemyError as exc:
         flash("Import failed. No partial changes were committed. Check database connectivity and try again.", "error")
     return redirect(url_for("daily_upload", source_type=source_type))
