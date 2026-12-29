@@ -2,6 +2,7 @@ import os
 from datetime import datetime, date
 import json
 import re
+import secrets
 from io import BytesIO
 from flask import Flask, render_template, request, session, redirect, url_for, flash
 from sqlalchemy import create_engine, text
@@ -16,6 +17,7 @@ app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
 engine = None
+PENDING_IMPORTS = {}
 if DATABASE_URL:
     # Neon supplies postgres:// or postgresql:// URLs. SQLAlchemy uses psycopg 3.
     if DATABASE_URL.startswith("postgres://"):
@@ -44,7 +46,9 @@ def get_monthly_rows(project_id, year):
             SELECT project_id, source_type, work_date,
                    SUM(billed_processed) AS billed_processed,
                    SUM(audited) AS audited,
-                   SUM(error_count) AS error_count
+                   SUM(error_count) AS error_count,
+                   SUM(accuracy_pct * audited) AS accuracy_weighted_sum,
+                   SUM(CASE WHEN accuracy_pct IS NOT NULL THEN audited ELSE 0 END) AS accuracy_weight
             FROM daily_biller_accuracy
             WHERE project_id = :project_id
               AND EXTRACT(YEAR FROM work_date) = :year
@@ -52,11 +56,12 @@ def get_monthly_rows(project_id, year):
         ),
         daily_source_totals AS (
             SELECT project_id, source_type, work_date,
-                   billed_processed, audited, error_count
+                   billed_processed, audited, error_count, accuracy_weighted_sum, accuracy_weight
             FROM daily_biller_totals
             UNION ALL
             SELECT d.project_id, d.source_type, d.work_date,
-                   d.billed_processed, d.audited, d.error_count
+                   d.billed_processed, d.audited, d.error_count,
+                   NULL::NUMERIC AS accuracy_weighted_sum, NULL::NUMERIC AS accuracy_weight
             FROM daily_accuracy d
             WHERE d.project_id = :project_id
               AND EXTRACT(YEAR FROM d.work_date) = :year
@@ -104,15 +109,15 @@ def get_monthly_rows(project_id, year):
                    m.error_count
                ) AS error_count,
                COALESCE((
-                   SELECT CASE WHEN SUM(d.audited) = 0 THEN NULL
-                               ELSE ((SUM(d.audited) - SUM(d.error_count)) / SUM(d.audited)) * 100 END
+                   SELECT CASE WHEN SUM(d.accuracy_weight) = 0 THEN NULL
+                               ELSE SUM(d.accuracy_weighted_sum) / SUM(d.accuracy_weight) END
                    FROM daily_source_totals d
                    WHERE d.source_type = 'EXTERNAL'
                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month
                ), m.external_accuracy) AS external_accuracy,
                COALESCE((
-                   SELECT CASE WHEN SUM(d.audited) = 0 THEN NULL
-                               ELSE ((SUM(d.audited) - SUM(d.error_count)) / SUM(d.audited)) * 100 END
+                   SELECT CASE WHEN SUM(d.accuracy_weight) = 0 THEN NULL
+                               ELSE SUM(d.accuracy_weighted_sum) / SUM(d.accuracy_weight) END
                    FROM daily_source_totals d
                    WHERE d.source_type = 'INTERNAL'
                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month
@@ -266,6 +271,11 @@ def ensure_daily_table(conn):
         )
     """))
     conn.execute(text("""
+        ALTER TABLE daily_biller_accuracy
+        ADD COLUMN IF NOT EXISTS accuracy_pct NUMERIC(9,4),
+        ADD COLUMN IF NOT EXISTS source_details JSONB NOT NULL DEFAULT '{}'::jsonb
+    """))
+    conn.execute(text("""
         CREATE TABLE IF NOT EXISTS daily_import_history (
             id BIGSERIAL PRIMARY KEY,
             source_type VARCHAR(10) NOT NULL CHECK (source_type IN ('INTERNAL','EXTERNAL')),
@@ -279,13 +289,21 @@ def ensure_daily_table(conn):
     """))
 
 
-HEADER_ALIASES = {
-    "biller": {"biller", "billername", "username", "user", "employee", "employee name", "name"},
-    "project": {"project", "projectname", "account", "accountname"},
-    "date": {"date", "workdate", "billingdate", "reportdate", "processdate"},
-    "billed_processed": {"billedprocessed", "billed", "processed", "totalbilledprocessed"},
-    "audited": {"audited", "total audited", "audit", "total audit"},
-    "error_count": {"error", "errors", "errorcount", "totalerror", "totalerrors"},
+HEADER_ALIASES = {}
+
+INTERNAL_DETAIL_EXCLUSIONS = {
+    "month", "weekly", "date", "cutoff", "billerclassfication",
+    "qcpercentage", "site", "audittype", "batch", "name", "user",
+    "billsprocessed", "audited", "error", "accuracy", "targetaccuracy", "activeyn",
+}
+EXTERNAL_DETAIL_EXCLUSIONS = {
+    "fields", "errorcategory", "rootcause", "month", "weekly", "date", "pidate",
+    "cutoff", "cutoffnumber", "billerclassification", "site", "datestarted",
+    "loswk", "batch", "internalaudittype", "assignedqc", "name", "user",
+    "billsprocessed", "audited", "error", "perauditedaccuracy",
+    "perauditedaccuracywoc", "perauditedprojectedaccuracywoc",
+    "perbillsprocessedaccuracy", "disputewoc", "errorwoc",
+    "disputeprojectedwoc", "projectederrorwoc", "targetaccuracy", "activeyn",
 }
 
 
@@ -299,18 +317,17 @@ def parse_work_date(value):
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, (int, float)):
-        # Excel serial date support
         from openpyxl.utils.datetime import from_excel
         return from_excel(value).date().isoformat()
     raw = str(value or "").strip()
     if not raw:
-        raise ValueError("Missing work date")
+        raise ValueError("Missing DATE")
     for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%d/%m/%Y", "%d-%b-%Y", "%b %d, %Y"):
         try:
             return datetime.strptime(raw, fmt).date().isoformat()
         except ValueError:
             continue
-    raise ValueError(f"Unrecognized date: {raw}")
+    raise ValueError(f"Unrecognized DATE: {raw}")
 
 
 def parse_number(value, label):
@@ -325,166 +342,207 @@ def parse_number(value, label):
     return number
 
 
-def parse_daily_workbook(file_storage):
+def read_workbook_rows(file_storage):
     filename = (file_storage.filename or "").lower()
-    file_bytes = file_storage.read()
+    raw = file_storage.read()
     if filename.endswith(".xlsx"):
         from openpyxl import load_workbook
-        workbook = load_workbook(BytesIO(file_bytes), read_only=True, data_only=True)
-        if not workbook.worksheets:
+        wb = load_workbook(BytesIO(raw), read_only=True, data_only=True)
+        if not wb.worksheets:
             raise ValueError("Workbook has no worksheets")
-        sheet = workbook.active
-        iterator = sheet.iter_rows(values_only=True)
+        ws = wb.active
+        iterator = ws.iter_rows(values_only=True)
         headers = next(iterator, None)
-        data_rows = list(iterator)
-        workbook.close()
+        rows = list(iterator)
+        wb.close()
     elif filename.endswith(".ods"):
         try:
             import pandas as pd
-            frame = pd.read_excel(BytesIO(file_bytes), engine="odf", header=None)
+            frame = pd.read_excel(BytesIO(raw), engine="odf", header=None)
         except ImportError:
-            raise ValueError("ODS support is not installed yet. Please try again after the next deployment.")
+            raise ValueError("ODS support is not installed. Please contact the administrator.")
         except Exception as exc:
             raise ValueError(f"Unable to read ODS workbook: {exc}")
         if frame.empty:
             raise ValueError("Workbook has no worksheets or data")
         frame = frame.astype(object).where(pd.notna(frame), None)
-        headers = frame.iloc[0].tolist()
-        data_rows = frame.iloc[1:].itertuples(index=False, name=None)
+        headers, rows = frame.iloc[0].tolist(), frame.iloc[1:].itertuples(index=False, name=None)
     else:
         raise ValueError("Only .xlsx and .ods files are supported.")
-
     if not headers:
         raise ValueError("The first row must contain column headers")
+    return list(headers), rows
+
+
+def parse_daily_workbook(file_storage, source_type, selected_project):
+    headers, data_rows = read_workbook_rows(file_storage)
     positions = {}
-    aliases = {key: {normalized_header(v) for v in values} for key, values in HEADER_ALIASES.items()}
-    for index, heading in enumerate(headers):
-        normalized = normalized_header(heading)
-        for key, accepted in aliases.items():
-            if normalized in accepted and key not in positions:
-                positions[key] = index
-    required = ("biller", "project", "date", "billed_processed", "audited", "error_count")
-    missing = [key for key in required if key not in positions]
+    for i, heading in enumerate(headers):
+        key = normalized_header(heading)
+        if key and key not in positions:
+            positions[key] = i
+
+    def find(*names):
+        for name in names:
+            if normalized_header(name) in positions:
+                return positions[normalized_header(name)]
+        return None
+
+    date_i, billed_i, audited_i, error_i = (
+        find("DATE"), find("BILLS PROCESSED"), find("AUDITED"), find("ERROR")
+    )
+    user_i, name_i = find("USER"), find("NAME")
+    biller_i = user_i if user_i is not None else name_i
+    if source_type == "INTERNAL":
+        accuracy_i = find("ACCURACY")
+        required = {"DATE": date_i, "USER or NAME": biller_i, "BILLS PROCESSED": billed_i,
+                    "AUDITED": audited_i, "ERROR": error_i, "ACCURACY": accuracy_i}
+        excluded = INTERNAL_DETAIL_EXCLUSIONS
+    else:
+        accuracy_i = find("PER AUDITED ACCURACY")
+        required = {"DATE": date_i, "USER or NAME": biller_i, "BILLS PROCESSED": billed_i,
+                    "AUDITED": audited_i, "ERROR": error_i, "PER AUDITED ACCURACY": accuracy_i}
+        excluded = EXTERNAL_DETAIL_EXCLUSIONS
+    missing = [k for k,v in required.items() if v is None]
     if missing:
-        raise ValueError("Missing required columns: " + ", ".join(missing))
-    parsed = []
-    errors = []
-    for row_number, row in enumerate(data_rows, start=2):
-        if not row or all(value is None or str(value).strip() == "" for value in row):
+        raise ValueError(f"{source_type} workbook is missing required column(s): "+", ".join(missing))
+
+    def value_at(row, idx):
+        return row[idx] if idx is not None and idx < len(row) else None
+
+    parsed, errors = [], []
+    for row_no,row in enumerate(data_rows,start=2):
+        if not row or all(v is None or str(v).strip()=="" for v in row):
             continue
         try:
-            biller_name = str(row[positions["biller"]] or "").strip()
-            if not biller_name:
-                raise ValueError("Missing biller name")
-            project_name = str(row[positions["project"]] or "").strip().upper()
-            if not project_name:
-                raise ValueError("Missing project")
+            biller = str(value_at(row,biller_i) or "").strip()
+            if not biller:
+                continue
+            display_name = str(value_at(row,name_i) or "").strip() if name_i is not None else biller
+            details={}
+            for idx,heading in enumerate(headers):
+                key=normalized_header(heading)
+                if not key or key in excluded or idx>=len(row):
+                    continue
+                v=row[idx]
+                if v is None or str(v).strip()=="":
+                    continue
+                if isinstance(v,(datetime,date)):
+                    v=v.isoformat()
+                elif not isinstance(v,(str,int,float,bool)):
+                    v=str(v)
+                details[str(heading).strip()[:120]]=v
+            accuracy=parse_number(value_at(row,accuracy_i),"Source Accuracy")
+            if accuracy>100:
+                raise ValueError("Source Accuracy cannot exceed 100")
             parsed.append({
-                "biller_name": biller_name[:120],
-                "project": project_name,
-                "work_date": parse_work_date(row[positions["date"]]),
-                "billed_processed": parse_number(row[positions["billed_processed"]], "Billed Processed"),
-                "audited": parse_number(row[positions["audited"]], "Audited"),
-                "error_count": parse_number(row[positions["error_count"]], "Error"),
-                "row_number": row_number,
+                "biller_name":biller[:120],"display_name":display_name[:120],
+                "project":selected_project,"work_date":parse_work_date(value_at(row,date_i)),
+                "billed_processed":parse_number(value_at(row,billed_i),"BILLS PROCESSED"),
+                "audited":parse_number(value_at(row,audited_i),"AUDITED"),
+                "error_count":parse_number(value_at(row,error_i),"ERROR"),
+                "accuracy_pct":accuracy,"source_details":details,"row_number":row_no,
             })
-        except (ValueError, IndexError) as exc:
-            errors.append(f"Row {row_number}: {exc}")
+        except (ValueError,IndexError) as exc:
+            errors.append(f"Row {row_no}: {exc}")
     if not parsed and not errors:
-        raise ValueError("No data rows found below the headers")
+        raise ValueError("No biller data rows found below the headers")
     if errors:
         raise ValueError(" | ".join(errors[:10]))
-    if len(parsed) > 500:
-        raise ValueError("Maximum 500 biller daily rows per upload")
+    if len(parsed)>10000:
+        raise ValueError("Maximum 10,000 biller rows per upload")
     return parsed
 
 
 @app.route("/upload/<source_type>", methods=["GET", "POST"])
 def daily_upload(source_type):
-    source_type = source_type.upper()
-    if source_type not in ("INTERNAL", "EXTERNAL"):
-        return "Not found", 404
-    db_status = "Connected" if engine else "Not configured"
+    source_type=source_type.upper()
+    if source_type not in ("INTERNAL","EXTERNAL"):
+        return "Not found",404
     if not engine:
-        flash("Database is not configured.", "error")
-        return render_template("daily_upload.html", source_type=source_type, db_status=db_status, preview=None)
+        flash("Database is not configured.","error")
+        return render_template("daily_upload.html",source_type=source_type,db_status="Not configured",preview=None,projects=[])
     try:
         with engine.begin() as conn:
             ensure_daily_table(conn)
-            projects = conn.execute(text("SELECT id, name FROM projects WHERE is_active=TRUE ORDER BY name")).mappings().all()
+            projects=conn.execute(text("SELECT id,name FROM projects WHERE is_active=TRUE ORDER BY name")).mappings().all()
     except SQLAlchemyError:
-        flash("Unable to connect to the database.", "error")
-        return render_template("daily_upload.html", source_type=source_type, db_status="Connection error", preview=None)
-
-    if request.method == "POST":
-        upload = request.files.get("workbook")
+        flash("Unable to connect to the database.","error")
+        return render_template("daily_upload.html",source_type=source_type,db_status="Connection error",preview=None,projects=[])
+    if request.method=="POST":
+        upload=request.files.get("workbook")
+        project_id=request.form.get("project_id",type=int)
+        project=next((p for p in projects if p["id"]==project_id),None)
         if not upload or not upload.filename:
-            flash("Choose an .xlsx or .ods workbook first.", "error")
-        elif not upload.filename.lower().endswith((".xlsx", ".ods")):
-            flash("Only .xlsx and .ods files are supported.", "error")
+            flash("Choose an .xlsx or .ods workbook first.","error")
+        elif not upload.filename.lower().endswith((".xlsx",".ods")):
+            flash("Only .xlsx and .ods files are supported.","error")
+        elif not project:
+            flash("Select the project before uploading.","error")
         else:
             try:
-                rows = parse_daily_workbook(upload)
-                project_lookup = {p["name"].strip().upper(): p["id"] for p in projects}
-                unknown = sorted({r["project"] for r in rows if r["project"] not in project_lookup})
-                if unknown:
-                    raise ValueError("Unknown project name(s): " + ", ".join(unknown))
+                rows=parse_daily_workbook(upload,source_type,project["name"])
                 for row in rows:
-                    row["project_id"] = project_lookup[row["project"]]
-                session[f"daily_preview_{source_type}"] = rows
-                session[f"daily_filename_{source_type}"] = upload.filename[:255]
-                flash(f"Validated {len(rows)} biller daily record(s). Review the preview, then confirm import.", "success")
+                    row["project_id"]=project["id"]
+                token=secrets.token_urlsafe(24)
+                PENDING_IMPORTS[token]={"source_type":source_type,"rows":rows,
+                    "filename":upload.filename[:255],"project_id":project["id"]}
+                session[f"daily_preview_token_{source_type}"]=token
+                flash(f"Validated {len(rows)} {source_type} biller record(s) for {project['name']}. Review before importing.","success")
             except Exception as exc:
-                flash(str(exc), "error")
-
-    preview = session.get(f"daily_preview_{source_type}")
-    filename = session.get(f"daily_filename_{source_type}")
-    return render_template("daily_upload.html", source_type=source_type, db_status=db_status,
-                           preview=preview, filename=filename, projects=projects)
+                flash(str(exc),"error")
+    token=session.get(f"daily_preview_token_{source_type}")
+    pending=PENDING_IMPORTS.get(token) if token else None
+    return render_template("daily_upload.html",source_type=source_type,db_status="Connected",
+        preview=pending["rows"][:25] if pending else None,
+        preview_count=len(pending["rows"]) if pending else 0,
+        filename=pending["filename"] if pending else None,projects=projects,
+        selected_project_id=pending["project_id"] if pending else None)
 
 
 @app.post("/upload/<source_type>/confirm")
 def confirm_daily_upload(source_type):
-    source_type = source_type.upper()
-    if source_type not in ("INTERNAL", "EXTERNAL"):
-        return "Not found", 404
-    rows = session.get(f"daily_preview_{source_type}")
-    filename = session.get(f"daily_filename_{source_type}", "daily-upload.xlsx")
-    if not rows:
-        flash("Preview expired. Please upload the workbook again.", "error")
-        return redirect(url_for("daily_upload", source_type=source_type))
+    source_type=source_type.upper()
+    if source_type not in ("INTERNAL","EXTERNAL"):
+        return "Not found",404
+    token=session.get(f"daily_preview_token_{source_type}")
+    pending=PENDING_IMPORTS.get(token) if token else None
+    if not pending or pending["source_type"]!=source_type:
+        flash("Preview expired. Please upload the workbook again.","error")
+        return redirect(url_for("daily_upload",source_type=source_type))
+    rows,filename=pending["rows"],pending["filename"]
     try:
         with engine.begin() as conn:
             ensure_daily_table(conn)
             for row in rows:
                 conn.execute(text("""
                     INSERT INTO daily_biller_accuracy
-                      (project_id, source_type, work_date, biller_name, billed_processed,
-                       audited, error_count, source_file)
+                      (project_id,source_type,work_date,biller_name,billed_processed,
+                       audited,error_count,accuracy_pct,source_details,source_file)
                     VALUES
-                      (:project_id, :source_type, :work_date, :biller_name, :billed_processed,
-                       :audited, :error_count, :source_file)
-                    ON CONFLICT (project_id, source_type, work_date, biller_name)
-                    DO UPDATE SET
-                      billed_processed = EXCLUDED.billed_processed,
-                      audited = EXCLUDED.audited,
-                      error_count = EXCLUDED.error_count,
-                      source_file = EXCLUDED.source_file,
-                      imported_at = NOW()
-                """), {**row, "source_type": source_type, "source_file": filename})
+                      (:project_id,:source_type,:work_date,:biller_name,:billed_processed,
+                       :audited,:error_count,:accuracy_pct,CAST(:source_details AS JSONB),:source_file)
+                    ON CONFLICT (project_id,source_type,work_date,biller_name)
+                    DO UPDATE SET billed_processed=EXCLUDED.billed_processed,
+                      audited=EXCLUDED.audited,error_count=EXCLUDED.error_count,
+                      accuracy_pct=EXCLUDED.accuracy_pct,source_details=EXCLUDED.source_details,
+                      source_file=EXCLUDED.source_file,imported_at=NOW()
+                """),{**row,"source_type":source_type,
+                    "source_details":json.dumps(row["source_details"],ensure_ascii=False),
+                    "source_file":filename})
             conn.execute(text("""
                 INSERT INTO daily_import_history
-                  (source_type, source_file, rows_read, rows_imported, status, notes)
-                VALUES (:source_type, :source_file, :rows_read, :rows_imported, 'SUCCESS',
-                        'Biller records inserted or updated by project, source, work date, and biller')
-            """), {"source_type": source_type, "source_file": filename,
-                   "rows_read": len(rows), "rows_imported": len(rows)})
-        session.pop(f"daily_preview_{source_type}", None)
-        session.pop(f"daily_filename_{source_type}", None)
-        flash(f"Successfully imported {len(rows)} {source_type} biller record(s). Re-importing the same biller/date updates that biller only.", "success")
-    except SQLAlchemyError as exc:
-        flash("Import failed. No partial changes were committed. Check database connectivity and try again.", "error")
-    return redirect(url_for("daily_upload", source_type=source_type))
+                  (source_type,source_file,rows_read,rows_imported,status,notes)
+                VALUES (:source_type,:source_file,:rows_read,:rows_imported,'SUCCESS',
+                  'Stored exact source accuracy and individual workbook columns with conflict-safe biller/date upsert')
+            """),{"source_type":source_type,"source_file":filename,
+                  "rows_read":len(rows),"rows_imported":len(rows)})
+        PENDING_IMPORTS.pop(token,None)
+        session.pop(f"daily_preview_token_{source_type}",None)
+        flash(f"Successfully imported {len(rows)} {source_type} biller record(s). Other billers, dates, and existing history were preserved.","success")
+    except SQLAlchemyError:
+        flash("Import failed. No partial changes were committed. Existing records were not deleted.","error")
+    return redirect(url_for("daily_upload",source_type=source_type))
 
 
 @app.get("/import-history")
