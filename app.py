@@ -654,8 +654,8 @@ def accuracy_per_field():
                 conn.execute(text("SELECT 1"))
                 db_status = "Connected"
                 projects = get_accessible_projects()
-            if project_id is not None and not project_is_accessible(project_id):
-                abort(403)
+                if project_id is not None and not project_is_accessible(project_id):
+                    abort(403)
                 if project_id is not None:
                     # Derive the field list from the individual ZB/ZC columns
                     # actually present in imported EXTERNAL source_details.
