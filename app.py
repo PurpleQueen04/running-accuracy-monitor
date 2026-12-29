@@ -37,9 +37,8 @@ def get_projects():
 
 
 def get_monthly_rows(project_id, year):
-    # The monthly matrix is project-specific. Volume/error metrics come only
-    # from EXTERNAL; accuracy percentages come from their matching source:
-    # EXTERNAL for external_accuracy and INTERNAL for internal_accuracy.
+    # External owns volume/error metrics and both WC/WOC accuracy values.
+    # Internal owns only Internal Accuracy. Legacy monthly rows remain fallback.
     if not engine or project_id is None:
         return []
     query = """
@@ -54,25 +53,40 @@ def get_monthly_rows(project_id, year):
                        accuracy_woc_pct,
                        CASE
                            WHEN source_type = 'EXTERNAL'
-                                AND jsonb_typeof(source_details -> 'PER AUDITED ACCURACY - WOC') = 'number'
+                                AND source_details ? 'PER AUDITED ACCURACY - WOC'
+                                AND (source_details ->> 'PER AUDITED ACCURACY - WOC') ~ '^[0-9]+([.][0-9]+)?$'
                                THEN (source_details ->> 'PER AUDITED ACCURACY - WOC')::NUMERIC
+                           ELSE NULL
+                       END
+                   ) * audited) AS accuracy_woc_weighted_sum,
+                   SUM(CASE WHEN COALESCE(
+                       accuracy_woc_pct,
+                       CASE
                            WHEN source_type = 'EXTERNAL'
-                                AND jsonb_typeof(source_details -> 'PER AUDITED ACCURACY - WOC') = 'string'
-                                AND (source_details ->> 'PER AUDITED ACCURACY - WOC') ~ '^[0-9]+(\\.[0-9]+)?
+                                AND source_details ? 'PER AUDITED ACCURACY - WOC'
+                                AND (source_details ->> 'PER AUDITED ACCURACY - WOC') ~ '^[0-9]+([.][0-9]+)?$'
+                               THEN (source_details ->> 'PER AUDITED ACCURACY - WOC')::NUMERIC
+                           ELSE NULL
+                       END
+                   ) IS NOT NULL THEN audited ELSE 0 END) AS accuracy_woc_weight
+            FROM daily_biller_accuracy
             WHERE project_id = :project_id
               AND EXTRACT(YEAR FROM work_date) = :year
             GROUP BY project_id, source_type, work_date
         ),
         daily_source_totals AS (
             SELECT project_id, source_type, work_date,
-                   billed_processed, audited, error_count, accuracy_weighted_sum, accuracy_weight,
+                   billed_processed, audited, error_count,
+                   accuracy_weighted_sum, accuracy_weight,
                    accuracy_woc_weighted_sum, accuracy_woc_weight
             FROM daily_biller_totals
             UNION ALL
             SELECT d.project_id, d.source_type, d.work_date,
                    d.billed_processed, d.audited, d.error_count,
-                   NULL::NUMERIC AS accuracy_weighted_sum, NULL::NUMERIC AS accuracy_weight,
-                   NULL::NUMERIC AS accuracy_woc_weighted_sum, NULL::NUMERIC AS accuracy_woc_weight
+                   NULL::NUMERIC AS accuracy_weighted_sum,
+                   NULL::NUMERIC AS accuracy_weight,
+                   NULL::NUMERIC AS accuracy_woc_weighted_sum,
+                   NULL::NUMERIC AS accuracy_woc_weight
             FROM daily_accuracy d
             WHERE d.project_id = :project_id
               AND EXTRACT(YEAR FROM d.work_date) = :year
