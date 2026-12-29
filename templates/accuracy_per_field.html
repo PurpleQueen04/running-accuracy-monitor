@@ -2,7 +2,7 @@
 {% block title %}Accuracy per Field · Running Accuracy Monitor{% endblock %}
 {% block content %}
 <section class="page-heading">
-  <div><div class="eyebrow">FIELD-LEVEL QUALITY</div><h1>Accuracy per Field</h1><p>Monthly field error counts and accuracy percentages by project.</p></div>
+  <div><div class="eyebrow">FIELD-LEVEL QUALITY</div><h1>Accuracy per Field</h1><p>Monthly individual error counts from EXTERNAL workbook records.</p></div>
   <form class="filters" method="get">
     <label>PROJECT
       <select name="project_id" onchange="this.form.submit()">
@@ -19,12 +19,21 @@
 </section>
 {% if selected_project %}
 <section class="panel field-panel">
-  <div class="panel-heading"><div><h2>{{ selected_project.name }} · Field Error Counts</h2><p>Monthly number of errors recorded for each field · {{ year }}</p></div><span class="subtle-tag">ERROR COUNTS</span></div>
+  <div class="panel-heading"><div><h2>{{ selected_project.name }} · External Field Error Counts</h2><p>Monthly total per individual error column · {{ year }}</p></div><span class="subtle-tag">EXTERNAL ONLY</span></div>
+  {% if rows %}
   <div class="table-wrap"><table class="matrix-table">
-    <thead><tr><th>FIELD</th>{% for m in ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'] %}<th>{{ m }}</th>{% endfor %}</tr></thead>
+    <thead><tr><th>ERROR FIELD</th>{% for m in ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'] %}<th>{{ m }}</th>{% endfor %}</tr></thead>
     <tbody>{% for field in field_names %}<tr><td class="month">{{ field }}</td>
       {% for month_num in range(1,13) %}{% set row = (rows | selectattr('field_name','equalto',field) | selectattr('report_month','equalto',month_num) | list | first) %}
-      <td>{% if row and row.error_count is not none %}{{ row.error_count }}{% else %}—{% endif %}</td>{% endfor %}
+      <td>{% if row and row.error_count is not none %}{{ row.error_count|int if row.error_count == row.error_count|int else row.error_count }}{% else %}—{% endif %}</td>{% endfor %}
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}
+  <div class="empty-state"><strong>No individual error-column values found for {{ selected_project.name }} in {{ year }}</strong><span>Confirm that EXTERNAL records for this project and year include numeric values in the individual ZB/ZC columns.</span></div>
+  {% endif %}
+</section>
+<div class="notice"><strong>Data source:</strong> EXTERNAL imports only. Values are summed from the individual ZB/ZC error columns saved with each biller record. INTERNAL records and the FIELDS, ERROR CATEGORY, and ROOT CAUSE columns are excluded. Field accuracy percentages are not calculated because the workbook does not provide a separate audited denominator for each field.</div>
+—{% endif %}</td>{% endfor %}
     </tr>{% endfor %}</tbody>
   </table></div>
 </section>
