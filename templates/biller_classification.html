@@ -2,35 +2,68 @@
 {% block title %}Biller Classification · Running Accuracy Monitor{% endblock %}
 {% block content %}
 <section class="page-heading">
-  <div><div class="eyebrow">BILLER PROFILE</div><h1>Biller Classification</h1>
-    <p>Current classification based exclusively on the latest EXTERNAL workbook value for each biller, project, and site.</p></div>
+  <div>
+    <div class="eyebrow">BILLER PERFORMANCE</div>
+    <h1>Biller Classification</h1>
+    <p>Monthly average accuracy grouped by classification. Classification is always sourced from EXTERNAL imports.</p>
+  </div>
   <form class="filters classification-filters" method="get">
-    <label>PROJECT<select name="project_id" onchange="this.form.submit()"><option value="">All Projects</option>
-      {% for p in projects %}<option value="{{ p.id }}" {% if project_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
-    </select></label>
-    <label>SITE<select name="site" onchange="this.form.submit()"><option value="" {% if not site %}selected{% endif %}>All Sites</option>
-      {% for s in sites %}<option value="{{ s }}" {% if site == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
-    </select></label>
-    <label>SEARCH<input type="search" name="q" value="{{ search }}" placeholder="Biller or classification"></label>
+    <label>PROJECT
+      <select name="project_id">
+        <option value="">All Projects</option>
+        {% for p in projects %}<option value="{{ p.id }}" {% if project_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>SITE
+      <select name="site">
+        <option value="">All Sites</option>
+        {% for s in sites %}<option value="{{ s }}" {% if site == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>ACCURACY TYPE
+      <select name="source_type">
+        <option value="EXTERNAL" {% if source_type == 'EXTERNAL' %}selected{% endif %}>EXTERNAL</option>
+        <option value="INTERNAL" {% if source_type == 'INTERNAL' %}selected{% endif %}>INTERNAL</option>
+      </select>
+    </label>
+    <label>YEAR
+      <select name="year">
+        {% for y in year_options %}<option value="{{ y }}" {% if year == y %}selected{% endif %}>{{ y }}</option>{% endfor %}
+      </select>
+    </label>
     <button class="primary-button" type="submit">Apply</button>
   </form>
 </section>
-<section class="classification-summary">
-  <article class="stat-card accent-card"><div class="stat-label">BILLERS SHOWN</div><div class="stat-value">{{ rows|length }}</div><div class="stat-note">Unique biller / project / site entries</div></article>
-  {% for item in classification_counts %}<article class="stat-card"><div class="stat-label">{{ item.name|upper }}</div><div class="stat-value">{{ item.count }}</div><div class="stat-note">Biller entries</div></article>{% endfor %}
-</section>
+
 <section class="panel">
-  <div class="panel-heading"><div><h2>{% if selected_project %}{{ selected_project.name }}{% else %}All Accessible Projects{% endif %} · Biller List</h2>
-    <p>Latest available classification from EXTERNAL imports only.</p></div><span class="subtle-tag">EXTERNAL SOURCE</span></div>
-  {% if rows %}<div class="table-wrap"><table class="classification-table">
-    <thead><tr><th>BILLER</th><th>USERNAME / SOURCE NAME</th><th>PROJECT</th><th>SITE</th><th>CLASSIFICATION</th><th>AS OF</th></tr></thead>
-    <tbody>{% for row in rows %}<tr>
-      <td class="month">{{ row.display_name }}</td><td>{{ row.biller_name }}</td><td>{{ row.project_name }}</td>
-      <td>{{ row.site or '—' }}</td><td><span class="classification-pill">{{ row.classification or "—" }}</span></td>
-      <td>{{ row.effective_date.strftime('%b %d, %Y') if row.effective_date else '—' }}</td>
-    </tr>{% endfor %}</tbody></table></div>
-  {% else %}<div class="empty-state"><div class="empty-icon">◫</div><strong>No biller classifications found</strong>
-    <span>Import an EXTERNAL workbook containing a BILLER CLASSIFICATION column and nonblank values.</span></div>{% endif %}
+  <div class="panel-heading">
+    <div>
+      <h2>{% if selected_project %}{{ selected_project.name }}{% else %}All Accessible Projects{% endif %} · Monthly Average Accuracy</h2>
+      <p>{{ source_type }} accuracy · {{ year }} · Values are the arithmetic average of available biller accuracy records in each month.</p>
+    </div>
+    <span class="subtle-tag">CLASSIFICATION FROM EXTERNAL</span>
+  </div>
+  <div class="table-wrap">
+    <table class="classification-table">
+      <thead>
+        <tr><th>METRIC</th>{% for month in months %}<th>{{ month.name }}</th>{% endfor %}</tr>
+      </thead>
+      <tbody>
+        {% for row in classification_rows %}
+        <tr>
+          <td class="month">{{ row.name }}</td>
+          {% for month in months %}
+            <td>{% set value = row.values.get(month.number) %}
+              {% if value is not none %}{{ "%.2f"|format(value) }}%{% else %}—{% endif %}
+            </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </section>
-<div class="notice"><strong>Classification rule:</strong> EXTERNAL is the authoritative source. INTERNAL classification values are ignored. If the latest EXTERNAL row has a blank classification, it remains unclassified; no INTERNAL value or older classification is substituted. Historical import records are preserved.</div>
+<div class="notice">
+  <strong>Calculation:</strong> Monthly average of the selected accuracy type for billers assigned to each classification. Each biller's classification is taken from its latest EXTERNAL record within that month. INTERNAL classification values are never used. Months without matching accuracy and classification data display as —. Existing imported records and history are preserved.
+</div>
 {% endblock %}
