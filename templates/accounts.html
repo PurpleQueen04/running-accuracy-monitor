@@ -16,7 +16,7 @@
     <span class="{{ 'status-good' if u.is_active else 'status-neutral' }}">{{ 'ACTIVE' if u.is_active else 'INACTIVE' }}</span>
     <div class="account-actions">
       <details class="account-edit-details">
-        <summary class="secondary-button">EDIT</summary>
+        <summary class="account-edit-button">EDIT</summary>
         <form method="post" action="{{ url_for('update_account',user_id=u.id) }}" class="account-edit-form">
           <div class="account-form">
             <label>FULL NAME<input name="full_name" value="{{ u.full_name }}" required></label>
@@ -29,7 +29,7 @@
       </details>
       {% if u.id != current_account.id %}
       <form method="post" action="{{ url_for('delete_account',user_id=u.id) }}" onsubmit="return confirm('Permanently delete this account? This cannot be undone.')">
-        <button class="danger-button" type="submit">DELETE</button>
+        <button class="account-delete-button" type="submit">DELETE</button>
       </form>
       {% endif %}
     </div>
