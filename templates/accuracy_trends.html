@@ -30,29 +30,89 @@
 <section class="panel trends-panel">
   <div class="panel-heading"><div><h2>Internal Accuracy Trend</h2><p>Monthly weighted average · Target 97%</p></div><span class="trend-target internal-target">97% TARGET</span></div>
   {% if internal_series %}
-  <div class="trends-svg-wrap"><svg viewBox="0 0 760 320" role="img" aria-label="Internal accuracy monthly trend" class="accuracy-trend-svg">
-    {% for tick in range(70,101,5) %}<line x1="58" x2="730" y1="{{ 270-(tick-70)*11.25 }}" y2="{{ 270-(tick-70)*11.25 }}" class="chart-gridline"/><text x="47" y="{{ 274-(tick-70)*11.25 }}" text-anchor="end" class="chart-axis-label">{{ tick }}%</text>{% endfor %}
-    <line x1="58" x2="730" y1="{{ 270-(97-70)*11.25 }}" y2="{{ 270-(97-70)*11.25 }}" class="chart-targetline"/>
-    <text x="726" y="{{ 270-(97-70)*11.25-7 }}" text-anchor="end" class="chart-target-label">97% TARGET</text>
-    {% for month in month_labels %}<text x="{{ 65+loop.index0*60 }}" y="300" text-anchor="middle" class="chart-axis-label">{{ month }}</text>{% endfor %}
-    {% for series in internal_series %}<polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>{% for point in series.markers %}<circle cx="{{ point.x }}" cy="{{ point.y }}" r="5" fill="{{ series.color }}" stroke="#fff" stroke-width="2"><title>{{ series.label }} · {{ point.month }}: {{ point.value }}%</title></circle>{% endfor %}{% endfor %}
-  </svg></div>
-  <div class="trend-legend">{% for series in internal_series %}<span><i style="background:{{ series.color }}"></i>{{ series.label }}</span>{% endfor %}</div>
+  <div class="trend-latest-grid">
+    {% for series in internal_series %}
+    <div class="trend-latest-card">
+      <span>{{ series.label }} · LATEST</span>
+      <strong>{{ "%.2f"|format(series.latest) if series.latest is not none else "—" }}{% if series.latest is not none %}%{% endif %}</strong>
+      <small>{% if series.latest is not none %}{% if series.latest >= 97 %}On target{% else %}{{ "%.2f"|format(97-series.latest) }} pts below target{% endif %}{% else %}No monthly data{% endif %}</small>
+    </div>
+    {% endfor %}
+  </div>
+  <div class="monthly-bars">
+    {% for month in month_labels %}
+    <div class="monthly-bar-row">
+      <span class="monthly-bar-month">{{ month }}</span>
+      <div class="monthly-bar-series">
+        {% set ns = namespace(has_value=false) %}
+        {% for series in internal_series %}
+          {% set point = series.months[month_labels.index(month)] %}
+          {% if point.value is not none %}
+            {% set ns.has_value = true %}
+            <div class="monthly-bar-item">
+              {% if internal_series|length > 1 %}<span class="monthly-bar-project">{{ series.label }}</span>{% endif %}
+              <div class="monthly-bar-track"><div class="monthly-bar-fill" style="width:{{ [100,[0,point.value]|max]|min }}%;background:{{ series.color }}"></div><i class="monthly-bar-target" style="left:97%"></i></div>
+              <strong>{{ "%.2f"|format(point.value) }}%</strong>
+            </div>
+          {% endif %}
+        {% endfor %}
+        {% if not ns.has_value %}<span class="monthly-bar-empty">No records</span>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  <div class="trend-legend">{% for series in internal_series %}<span><i style="background:{{ series.color }}"></i>{{ series.label }}</span>{% endfor %}<span><i class="target-legend-dot"></i>97% Target</span></div>
   {% else %}<div class="empty-state"><strong>No Internal accuracy data</strong><span>Import an Internal workbook for this project, site, and year.</span></div>{% endif %}
 </section>
 
 <section class="panel trends-panel">
   <div class="panel-heading"><div><h2>External Accuracy Trend</h2><p>Monthly weighted average · Target 95%</p></div><span class="trend-target external-target">95% TARGET</span></div>
   {% if external_wc_series or external_woc_series %}
-  <div class="trends-svg-wrap"><svg viewBox="0 0 760 320" role="img" aria-label="External accuracy monthly trend" class="accuracy-trend-svg">
-    {% for tick in range(70,101,5) %}<line x1="58" x2="730" y1="{{ 270-(tick-70)*11.25 }}" y2="{{ 270-(tick-70)*11.25 }}" class="chart-gridline"/><text x="47" y="{{ 274-(tick-70)*11.25 }}" text-anchor="end" class="chart-axis-label">{{ tick }}%</text>{% endfor %}
-    <line x1="58" x2="730" y1="{{ 270-(95-70)*11.25 }}" y2="{{ 270-(95-70)*11.25 }}" class="chart-targetline"/>
-    <text x="726" y="{{ 270-(95-70)*11.25-7 }}" text-anchor="end" class="chart-target-label">95% TARGET</text>
-    {% for month in month_labels %}<text x="{{ 65+loop.index0*60 }}" y="300" text-anchor="middle" class="chart-axis-label">{{ month }}</text>{% endfor %}
-    {% for series in external_wc_series %}<polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>{% for point in series.markers %}<circle cx="{{ point.x }}" cy="{{ point.y }}" r="5" fill="{{ series.color }}" stroke="#fff" stroke-width="2"><title>{{ series.label }} · {{ point.month }} WC: {{ point.value }}%</title></circle>{% endfor %}{% endfor %}
-    {% for series in external_woc_series %}<polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="2.5" stroke-dasharray="7 5" stroke-linecap="round" stroke-linejoin="round" opacity=".85"/>{% for point in series.markers %}<circle cx="{{ point.x }}" cy="{{ point.y }}" r="4" fill="#fff" stroke="{{ series.color }}" stroke-width="2"><title>{{ series.label }} · {{ point.month }} WOC: {{ point.value }}%</title></circle>{% endfor %}{% endfor %}
-  </svg></div>
-  <div class="trend-legend">{% for series in external_wc_series %}<span><i style="background:{{ series.color }}"></i>{{ series.label }} · WC</span>{% endfor %}{% for series in external_woc_series %}<span><i style="background:{{ series.color }};border-radius:2px"></i>{{ series.label }} · WOC</span>{% endfor %}</div>
+  {% if external_wc_series %}
+  <div class="trend-latest-grid">
+    {% for series in external_wc_series %}
+    <div class="trend-latest-card">
+      <span>{{ series.label }} · WC LATEST</span>
+      <strong>{{ "%.2f"|format(series.latest) if series.latest is not none else "—" }}{% if series.latest is not none %}%{% endif %}</strong>
+      <small>{% if series.latest is not none %}{% if series.latest >= 95 %}On target{% else %}{{ "%.2f"|format(95-series.latest) }} pts below target{% endif %}{% else %}No monthly data{% endif %}</small>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <div class="monthly-bars">
+    {% for month in month_labels %}
+    <div class="monthly-bar-row">
+      <span class="monthly-bar-month">{{ month }}</span>
+      <div class="monthly-bar-series">
+        {% set ns = namespace(has_value=false) %}
+        {% for series in external_wc_series %}
+          {% set point = series.months[month_labels.index(month)] %}
+          {% if point.value is not none %}
+            {% set ns.has_value = true %}
+            <div class="monthly-bar-item">
+              {% if external_wc_series|length > 1 %}<span class="monthly-bar-project">{{ series.label }} · WC</span>{% endif %}
+              <div class="monthly-bar-track"><div class="monthly-bar-fill" style="width:{{ [100,[0,point.value]|max]|min }}%;background:{{ series.color }}"></div><i class="monthly-bar-target" style="left:95%"></i></div>
+              <strong>{{ "%.2f"|format(point.value) }}%</strong>
+            </div>
+          {% endif %}
+        {% endfor %}
+        {% for series in external_woc_series %}
+          {% set point = series.months[month_labels.index(month)] %}
+          {% if point.value is not none %}
+            {% set ns.has_value = true %}
+            <div class="monthly-bar-item">
+              {% if external_woc_series|length > 1 %}<span class="monthly-bar-project">{{ series.label }} · WOC</span>{% endif %}
+              <div class="monthly-bar-track woc-track"><div class="monthly-bar-fill" style="width:{{ [100,[0,point.value]|max]|min }}%;background:{{ series.color }}"></div><i class="monthly-bar-target" style="left:95%"></i></div>
+              <strong>{{ "%.2f"|format(point.value) }}%</strong>
+            </div>
+          {% endif %}
+        {% endfor %}
+        {% if not ns.has_value %}<span class="monthly-bar-empty">No records</span>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  <div class="trend-legend">{% for series in external_wc_series %}<span><i style="background:{{ series.color }}"></i>{{ series.label }} · WC</span>{% endfor %}{% for series in external_woc_series %}<span><i style="background:{{ series.color }};border-radius:2px"></i>{{ series.label }} · WOC</span>{% endfor %}<span><i class="target-legend-dot"></i>95% Target</span></div>
   {% else %}<div class="empty-state"><strong>No External accuracy data</strong><span>Import an External workbook for this project, site, and year.</span></div>{% endif %}
 </section>
 </div>
