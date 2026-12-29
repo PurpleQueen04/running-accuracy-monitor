@@ -140,3 +140,15 @@ footer{padding:25px;color:#95a2b3;font-size:10px}
 .insight-flat{background:#f8faff}
 @media(max-width:1100px){.trends-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.insight-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.trends-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.trends-filters label:last-child{grid-column:1/-1}.trends-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.trend-kpi{padding:13px;min-height:105px}.trend-kpi>strong{font-size:21px}.trends-svg-wrap svg{min-height:140px}.insight-grid{grid-template-columns:1fr;padding-left:14px;padding-right:14px}}
+
+/* Refined Accuracy Trends chart spacing and axis readability */
+.trends-svg-wrap{padding:8px 18px 0 10px;overflow:hidden}
+.trends-svg-wrap .accuracy-trend-svg{display:block;width:100%;height:320px;min-height:0;overflow:visible}
+.trends-svg-wrap .chart-gridline{stroke:#e9eef5;stroke-width:1}
+.trends-svg-wrap .chart-axis-label{fill:#8291a5;font-size:12px;font-weight:500}
+.trends-svg-wrap .chart-targetline{stroke:#d99a36;stroke-width:1.6;stroke-dasharray:6 5;opacity:.9}
+.trends-svg-wrap .chart-target-label{fill:#b77a1d;font-size:10px;font-weight:700;letter-spacing:.35px}
+.trend-legend{display:flex;flex-wrap:wrap;gap:13px;padding:8px 20px 17px}
+.trend-legend span{display:inline-flex;align-items:center;gap:7px;font-size:10px;color:#63748a}
+.trend-legend i{width:8px;height:8px;border-radius:50%;display:inline-block}
+@media(max-width:760px){.trends-svg-wrap{padding:4px 8px 0 4px}.trends-svg-wrap .accuracy-trend-svg{height:250px}.trends-svg-wrap .chart-axis-label{font-size:11px}}

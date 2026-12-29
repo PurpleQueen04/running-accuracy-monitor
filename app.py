@@ -756,12 +756,17 @@ def accuracy_trends():
         chosen=[p for p in projects if project_id is None or int(p["id"]) == project_id]
         for idx,project in enumerate(chosen):
             points=[]
+            markers=[]
             for m in range(1,13):
                 value=monthly.get(int(project["id"]),{}).get(m,{}).get(source,{}).get(metric)
                 if value is not None:
-                    points.append(f"{42+(m-1)*60:.1f},{165-max(0,min(100,value))*1.35:.1f}")
+                    x=65+(m-1)*60
+                    y=270-(max(0,min(100,value))*2.25)
+                    points.append(f"{x:.1f},{y:.1f}")
+                    markers.append({"x":f"{x:.1f}","y":f"{y:.1f}","value":f"{value:.2f}","month":month_labels[m-1]})
             if points:
-                output.append({"label":project["name"],"color":palette[idx%len(palette)],"points":" ".join(points)})
+                output.append({"label":project["name"],"color":palette[idx%len(palette)],
+                               "points":" ".join(points),"markers":markers})
         return output
     return render_template("accuracy_trends.html",year=year,project_id=project_id,site=site,sites=["Leyte","Manila"],
         projects=projects,selected_project=selected_project,selected_summary=selected_summary,summaries=summaries,
