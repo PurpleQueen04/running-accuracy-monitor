@@ -3,7 +3,7 @@
 {% block content %}
 <section class="page-heading">
   <div><div class="eyebrow">BILLER PROFILE</div><h1>Biller Classification</h1>
-    <p>Current classification based exclusively on the latest nonblank EXTERNAL workbook value for each biller, project, and site.</p></div>
+    <p>Current classification based exclusively on the latest EXTERNAL workbook value for each biller, project, and site.</p></div>
   <form class="filters classification-filters" method="get">
     <label>PROJECT<select name="project_id" onchange="this.form.submit()"><option value="">All Projects</option>
       {% for p in projects %}<option value="{{ p.id }}" {% if project_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
