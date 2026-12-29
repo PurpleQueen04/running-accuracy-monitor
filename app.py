@@ -702,7 +702,7 @@ def biller_classification():
                                 CASE
                                     WHEN lower(btrim(d.source_details ->> 'BILLER CLASSIFICATION')) = 'seasoned' THEN 'Seasoned'
                                     WHEN lower(btrim(d.source_details ->> 'BILLER CLASSIFICATION')) = 'intermediate' THEN 'Intermediate'
-                                    WHEN lower(btrim(d.source_details ->> 'BILLER CLASSIFICATION')) = 'trainee' THEN 'Trainee'
+                                    WHEN lower(btrim(d.source_details ->> 'BILLER CLASSIFICATION')) IN ('trainee', 'trainees') THEN 'Trainee'
                                     ELSE NULL
                                 END AS classification
                             FROM daily_biller_accuracy d
