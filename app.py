@@ -686,7 +686,6 @@ def biller_classification():
                             JOIN projects p ON p.id = d.project_id
                             WHERE d.source_type = 'EXTERNAL'
                               AND d.project_id = ANY(:project_ids)
-                              AND NULLIF(BTRIM(d.source_details ->> 'BILLER CLASSIFICATION'), '') IS NOT NULL
                               AND (:project_id IS NULL OR d.project_id = :project_id)
                               AND (CAST(:site AS VARCHAR) IS NULL OR d.site = CAST(:site AS VARCHAR))
                             ORDER BY d.project_id, COALESCE(d.site, ''), lower(d.biller_name),
@@ -702,7 +701,8 @@ def biller_classification():
                            "search":search,"search_like":f"%{search}%"}).mappings().all()
                     counts={}
                     for row in rows:
-                        counts[row["classification"]]=counts.get(row["classification"],0)+1
+                        label = row["classification"] or "Unclassified"
+                        counts[label]=counts.get(label,0)+1
                     classification_counts=[{"name":n,"count":c} for n,c in sorted(counts.items(),key=lambda x:x[0].casefold())]
         except SQLAlchemyError:
             db_status = "Connection error"
