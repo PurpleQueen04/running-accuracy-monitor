@@ -658,13 +658,27 @@ def running_accuracy():
  
 @app.get("/biller-classification")
 def biller_classification():
+    current_year = datetime.now().year
+    year = request.args.get("year", current_year, type=int)
     project_id = request.args.get("project_id", type=int)
     site = request.args.get("site") or None
-    search = (request.args.get("q") or "").strip()
+    source_type = (request.args.get("source_type") or "EXTERNAL").upper()
+    if source_type not in ("EXTERNAL", "INTERNAL"):
+        source_type = "EXTERNAL"
     if site not in (None, "Leyte", "Manila"):
         site = None
+
     db_status = "Not configured"
-    projects, rows, classification_counts = [], [], []
+    projects, monthly_averages = [], {}
+    classification_names = ["Seasoned", "Intermediate", "Trainee"]
+    months = [
+        {"number": 1, "name": "Jan"}, {"number": 2, "name": "Feb"},
+        {"number": 3, "name": "Mar"}, {"number": 4, "name": "Apr"},
+        {"number": 5, "name": "May"}, {"number": 6, "name": "Jun"},
+        {"number": 7, "name": "Jul"}, {"number": 8, "name": "Aug"},
+        {"number": 9, "name": "Sep"}, {"number": 10, "name": "Oct"},
+        {"number": 11, "name": "Nov"}, {"number": 12, "name": "Dec"},
+    ]
     if engine:
         try:
             with engine.begin() as conn:
@@ -675,41 +689,90 @@ def biller_classification():
                     abort(403)
                 project_ids = [int(p["id"]) for p in projects]
                 if project_ids:
-                    rows = conn.execute(text("""
-                        WITH latest AS (
-                            SELECT DISTINCT ON (d.project_id, COALESCE(d.site, ''), lower(d.biller_name))
-                                d.project_id, p.name AS project_name, d.site, d.biller_name,
-                                COALESCE(NULLIF(BTRIM(d.source_details ->> 'Biller Display Name'), ''), d.biller_name) AS display_name,
-                                NULLIF(BTRIM(d.source_details ->> 'BILLER CLASSIFICATION'), '') AS classification,
-                                d.work_date AS effective_date, d.imported_at
+                    result = conn.execute(text("""
+                        WITH external_classification AS (
+                            SELECT DISTINCT ON (
+                                d.project_id, COALESCE(d.site, ''),
+                                EXTRACT(MONTH FROM d.work_date)::INTEGER,
+                                lower(d.biller_name)
+                            )
+                                d.project_id, d.site,
+                                EXTRACT(MONTH FROM d.work_date)::INTEGER AS report_month,
+                                lower(d.biller_name) AS biller_key,
+                                CASE
+                                    WHEN lower(btrim(d.source_details ->> 'BILLER CLASSIFICATION')) = 'seasoned' THEN 'Seasoned'
+                                    WHEN lower(btrim(d.source_details ->> 'BILLER CLASSIFICATION')) = 'intermediate' THEN 'Intermediate'
+                                    WHEN lower(btrim(d.source_details ->> 'BILLER CLASSIFICATION')) = 'trainee' THEN 'Trainee'
+                                    ELSE NULL
+                                END AS classification
                             FROM daily_biller_accuracy d
-                            JOIN projects p ON p.id = d.project_id
                             WHERE d.source_type = 'EXTERNAL'
                               AND d.project_id = ANY(:project_ids)
                               AND (:project_id IS NULL OR d.project_id = :project_id)
                               AND (CAST(:site AS VARCHAR) IS NULL OR d.site = CAST(:site AS VARCHAR))
-                            ORDER BY d.project_id, COALESCE(d.site, ''), lower(d.biller_name),
-                                     d.work_date DESC, d.imported_at DESC
+                              AND EXTRACT(YEAR FROM d.work_date) = :year
+                            ORDER BY d.project_id, COALESCE(d.site, ''),
+                                EXTRACT(MONTH FROM d.work_date)::INTEGER,
+                                lower(d.biller_name), d.work_date DESC, d.imported_at DESC
+                        ),
+                        selected_accuracy AS (
+                            SELECT
+                                d.project_id, d.site,
+                                EXTRACT(MONTH FROM d.work_date)::INTEGER AS report_month,
+                                lower(d.biller_name) AS biller_key,
+                                d.accuracy_pct
+                            FROM daily_biller_accuracy d
+                            WHERE d.source_type = :source_type
+                              AND d.project_id = ANY(:project_ids)
+                              AND (:project_id IS NULL OR d.project_id = :project_id)
+                              AND (CAST(:site AS VARCHAR) IS NULL OR d.site = CAST(:site AS VARCHAR))
+                              AND EXTRACT(YEAR FROM d.work_date) = :year
+                              AND d.accuracy_pct IS NOT NULL
                         )
-                        SELECT * FROM latest
-                        WHERE :search = ''
-                           OR biller_name ILIKE :search_like
-                           OR display_name ILIKE :search_like
-                           OR classification ILIKE :search_like
-                        ORDER BY project_name, site, display_name
-                    """), {"project_ids":project_ids,"project_id":project_id,"site":site,
-                           "search":search,"search_like":f"%{search}%"}).mappings().all()
-                    counts={}
-                    for row in rows:
-                        label = row["classification"] or "Unclassified"
-                        counts[label]=counts.get(label,0)+1
-                    classification_counts=[{"name":n,"count":c} for n,c in sorted(counts.items(),key=lambda x:x[0].casefold())]
+                        SELECT c.classification, a.report_month,
+                               AVG(a.accuracy_pct) AS average_accuracy
+                        FROM selected_accuracy a
+                        JOIN external_classification c
+                          ON c.project_id = a.project_id
+                         AND COALESCE(c.site, '') = COALESCE(a.site, '')
+                         AND c.report_month = a.report_month
+                         AND c.biller_key = a.biller_key
+                        WHERE c.classification IS NOT NULL
+                        GROUP BY c.classification, a.report_month
+                        ORDER BY c.classification, a.report_month
+                    """), {
+                        "project_ids": project_ids,
+                        "project_id": project_id,
+                        "site": site,
+                        "year": year,
+                        "source_type": source_type,
+                    }).mappings().all()
+                    for row in result:
+                        monthly_averages.setdefault(row["classification"], {})[
+                            int(row["report_month"])
+                        ] = float(row["average_accuracy"]) if row["average_accuracy"] is not None else None
         except SQLAlchemyError:
             db_status = "Connection error"
+
+    classification_rows = [
+        {"name": name, "values": monthly_averages.get(name, {})}
+        for name in classification_names
+    ]
     selected_project = next((p for p in projects if p["id"] == project_id), None)
-    return render_template("biller_classification.html",projects=projects,project_id=project_id,
-        selected_project=selected_project,site=site,sites=["Leyte","Manila"],search=search,
-        rows=rows,classification_counts=classification_counts,db_status=db_status)
+    return render_template(
+        "biller_classification.html",
+        projects=projects,
+        project_id=project_id,
+        selected_project=selected_project,
+        site=site,
+        sites=["Leyte", "Manila"],
+        source_type=source_type,
+        year=year,
+        year_options=list(range(current_year - 2, current_year + 2)),
+        months=months,
+        classification_rows=classification_rows,
+        db_status=db_status,
+    )
 
 
 @app.get("/accuracy-per-field")
