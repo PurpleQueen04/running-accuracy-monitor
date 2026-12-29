@@ -825,7 +825,7 @@ def monthly_reports_export(format):
             ws.append([label, value if value is not None else ""])
         ws.append([])
         ws.append(["DAILY BREAKDOWN"])
-        headers=["Date","Bills Processed (External)","Audited (External)","Errors (External)",
+        headers=["Date","Bills Processed (External / Internal fallback)","Audited (External)","Errors (External)",
                  "Audited (Internal)","Errors (Internal)","Internal Accuracy","External WC","External WOC"]
         ws.append(headers)
         for r in report["daily_rows"]:
@@ -876,7 +876,7 @@ def monthly_reports_export(format):
     summary=Table(summary_data,colWidths=[65*mm,35*mm])
     summary.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#17365D")),("TEXTCOLOR",(0,0),(-1,0),colors.white),("GRID",(0,0),(-1,-1),.3,colors.HexColor("#d8e0ea")),("PADDING",(0,0),(-1,-1),5)]))
     story.extend([summary,Spacer(1,10),Paragraph("Daily Breakdown",styles["Heading2"])])
-    daily_data=[["Date","Bills Proc.","Ext. Audited","Ext. Errors","Int. Audited","Int. Errors","Internal","Ext. WC","Ext. WOC"]]
+    daily_data=[["Date","Bills Proc. (Ext./Int.)","Ext. Audited","Ext. Errors","Int. Audited","Int. Errors","Internal","Ext. WC","Ext. WOC"]]
     for r in report["daily_rows"]:
         daily_data.append([r["date"].strftime("%b %d"),f"{r['billed_processed'] or 0:,.0f}",f"{r['external_audited'] or 0:,.0f}",
             f"{r['external_errors'] or 0:,.0f}",f"{r['internal_audited'] or 0:,.0f}",f"{r['internal_errors'] or 0:,.0f}",
