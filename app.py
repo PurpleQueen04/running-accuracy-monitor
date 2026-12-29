@@ -292,18 +292,11 @@ def ensure_daily_table(conn):
 HEADER_ALIASES = {}
 
 INTERNAL_DETAIL_EXCLUSIONS = {
-    "month", "weekly", "date", "cutoff", "billerclassfication",
-    "qcpercentage", "site", "audittype", "batch", "name", "user",
-    "billsprocessed", "audited", "error", "accuracy", "targetaccuracy", "activeyn",
+    "date", "name", "user", "billsprocessed", "audited", "error", "accuracy",
 }
 EXTERNAL_DETAIL_EXCLUSIONS = {
-    "fields", "errorcategory", "rootcause", "month", "weekly", "date", "pidate",
-    "cutoff", "cutoffnumber", "billerclassification", "site", "datestarted",
-    "loswk", "batch", "internalaudittype", "assignedqc", "name", "user",
+    "fields", "errorcategory", "rootcause", "date", "name", "user",
     "billsprocessed", "audited", "error", "perauditedaccuracy",
-    "perauditedaccuracywoc", "perauditedprojectedaccuracywoc",
-    "perbillsprocessedaccuracy", "disputewoc", "errorwoc",
-    "disputeprojectedwoc", "projectederrorwoc", "targetaccuracy", "activeyn",
 }
 
 
@@ -420,6 +413,7 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
                 continue
             display_name = str(value_at(row,name_i) or "").strip() if name_i is not None else biller
             details={}
+            details["Biller Display Name"] = display_name
             for idx,heading in enumerate(headers):
                 key=normalized_header(heading)
                 if not key or key in excluded or idx>=len(row):
