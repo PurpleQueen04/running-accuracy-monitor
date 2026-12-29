@@ -250,6 +250,8 @@ def running_accuracy():
         "running_accuracy.html",
         year=year,
         project_id=project_id,
+        site=site,
+        sites=["Leyte", "Manila"],
         projects=projects,
         selected_project=selected_project,
         rows=rows,
