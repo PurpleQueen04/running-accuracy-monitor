@@ -656,6 +656,119 @@ def running_accuracy():
     )
 
  
+
+@app.get("/accuracy-trends")
+def accuracy_trends():
+    current_year = datetime.now().year
+    year = request.args.get("year", current_year, type=int)
+    project_id = request.args.get("project_id", type=int)
+    site = request.args.get("site") or None
+    if site not in (None, "Leyte", "Manila"):
+        site = None
+    db_status, projects = "Not configured", []
+    monthly, summaries, insights = {}, [], []
+    month_labels = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    palette = ["#2463eb", "#8064d9", "#0f9f91", "#d18a35", "#c65353", "#2d9eb5"]
+    if engine:
+        try:
+            with engine.begin() as conn:
+                ensure_daily_table(conn)
+                conn.execute(text("SELECT 1"))
+                db_status = "Connected"
+                projects = get_accessible_projects()
+                if project_id is not None and not project_is_accessible(project_id):
+                    abort(403)
+                project_ids = [int(p["id"]) for p in projects]
+                if project_ids:
+                    records = conn.execute(text("""
+                        SELECT project_id, source_type,
+                               EXTRACT(MONTH FROM work_date)::INTEGER AS report_month,
+                               SUM(CASE WHEN accuracy_pct IS NOT NULL AND audited > 0 THEN accuracy_pct * audited ELSE 0 END)
+                                 / NULLIF(SUM(CASE WHEN accuracy_pct IS NOT NULL AND audited > 0 THEN audited ELSE 0 END), 0) AS accuracy,
+                               SUM(CASE WHEN accuracy_pct IS NOT NULL AND audited > 0 THEN audited ELSE 0 END) AS accuracy_weight,
+                               SUM(CASE WHEN source_type='EXTERNAL' AND accuracy_woc_pct IS NOT NULL AND audited > 0 THEN accuracy_woc_pct * audited ELSE 0 END)
+                                 / NULLIF(SUM(CASE WHEN source_type='EXTERNAL' AND accuracy_woc_pct IS NOT NULL AND audited > 0 THEN audited ELSE 0 END), 0) AS accuracy_woc,
+                               SUM(CASE WHEN source_type='EXTERNAL' AND accuracy_woc_pct IS NOT NULL AND audited > 0 THEN audited ELSE 0 END) AS accuracy_woc_weight
+                        FROM daily_biller_accuracy
+                        WHERE project_id = ANY(:project_ids)
+                          AND (:project_id IS NULL OR project_id = :project_id)
+                          AND (CAST(:site AS VARCHAR) IS NULL OR site = CAST(:site AS VARCHAR))
+                          AND EXTRACT(YEAR FROM work_date) = :year
+                        GROUP BY project_id, source_type, EXTRACT(MONTH FROM work_date)
+                        ORDER BY project_id, source_type, report_month
+                    """), {"project_ids":project_ids,"project_id":project_id,"site":site,"year":year}).mappings().all()
+                    for rec in records:
+                        pid, month, source = int(rec["project_id"]), int(rec["report_month"]), rec["source_type"]
+                        monthly.setdefault(pid, {}).setdefault(month, {})[source] = {
+                            "accuracy": float(rec["accuracy"]) if rec["accuracy"] is not None else None,
+                            "weight": float(rec["accuracy_weight"] or 0),
+                            "accuracy_woc": float(rec["accuracy_woc"]) if rec["accuracy_woc"] is not None else None,
+                            "accuracy_woc_weight": float(rec["accuracy_woc_weight"] or 0),
+                        }
+                    chosen = [p for p in projects if project_id is None or int(p["id"]) == project_id]
+                    for project in chosen:
+                        pid = int(project["id"])
+                        pmonths = monthly.get(pid, {})
+                        sums = {"internal":[0.0,0.0],"external_wc":[0.0,0.0],"external_woc":[0.0,0.0]}
+                        month_rows = []
+                        for m in range(1,13):
+                            data = pmonths.get(m,{})
+                            internal, external = data.get("INTERNAL",{}), data.get("EXTERNAL",{})
+                            iv, ev, ew = internal.get("accuracy"), external.get("accuracy"), external.get("accuracy_woc")
+                            for key,value,weight in (
+                                ("internal",iv,internal.get("weight",0)),
+                                ("external_wc",ev,external.get("weight",0)),
+                                ("external_woc",ew,external.get("accuracy_woc_weight",0)),
+                            ):
+                                if value is not None:
+                                    sums[key][0] += value * weight
+                                    sums[key][1] += weight
+                            if data:
+                                month_rows.append({
+                                    "month_name":month_labels[m-1],"internal":iv,"external_wc":ev,"external_woc":ew,
+                                    "internal_status":"ON TARGET" if iv is not None and iv >= 97 else ("BELOW TARGET" if iv is not None else "NO DATA"),
+                                    "external_status":"ON TARGET" if ev is not None and ev >= 95 else ("BELOW TARGET" if ev is not None else "NO DATA"),
+                                })
+                        avg = lambda pair: pair[0]/pair[1] if pair[1] else None
+                        summaries.append({"project_id":pid,"project":project["name"],"internal":avg(sums["internal"]),
+                                          "external_wc":avg(sums["external_wc"]),"external_woc":avg(sums["external_woc"]),
+                                          "month_rows":month_rows})
+                        for label,key,source,metric,target in (
+                            ("Internal","internal","INTERNAL","accuracy",97.0),
+                            ("External WC","external_wc","EXTERNAL","accuracy",95.0),
+                            ("External WOC","external_woc","EXTERNAL","accuracy_woc",95.0),
+                        ):
+                            vals=[]
+                            for m in range(1,13):
+                                v=pmonths.get(m,{}).get(source,{}).get(metric)
+                                if v is not None: vals.append((m,v))
+                            if len(vals)>=2:
+                                pm,pv=vals[-2]; lm,lv=vals[-1]; delta=lv-pv
+                                insights.append({"project":project["name"],"metric":label,"previous_month":month_labels[pm-1],
+                                    "latest_month":month_labels[lm-1],"latest":lv,"delta":delta,
+                                    "direction":"Improved" if delta>0.00005 else ("Declined" if delta < -0.00005 else "Unchanged")})
+        except SQLAlchemyError:
+            db_status = "Connection error"
+    selected_project = next((p for p in projects if p["id"] == project_id), None)
+    selected_summary = next((s for s in summaries if s["project_id"] == project_id), None)
+    def series_for(source, metric):
+        output=[]
+        chosen=[p for p in projects if project_id is None or int(p["id"]) == project_id]
+        for idx,project in enumerate(chosen):
+            points=[]
+            for m in range(1,13):
+                value=monthly.get(int(project["id"]),{}).get(m,{}).get(source,{}).get(metric)
+                if value is not None:
+                    points.append(f"{42+(m-1)*60:.1f},{165-max(0,min(100,value))*1.35:.1f}")
+            if points:
+                output.append({"label":project["name"],"color":palette[idx%len(palette)],"points":" ".join(points)})
+        return output
+    return render_template("accuracy_trends.html",year=year,project_id=project_id,site=site,sites=["Leyte","Manila"],
+        projects=projects,selected_project=selected_project,selected_summary=selected_summary,summaries=summaries,
+        insights=insights,month_labels=month_labels,internal_series=series_for("INTERNAL","accuracy"),
+        external_wc_series=series_for("EXTERNAL","accuracy"),external_woc_series=series_for("EXTERNAL","accuracy_woc"),
+        db_status=db_status,year_options=list(range(current_year-2,current_year+2)))
+
 @app.get("/biller-classification")
 def biller_classification():
     current_year = datetime.now().year
