@@ -9,7 +9,7 @@
   {% for category, message in messages %}<div class="notice notice-{{ category }}" style="margin-bottom:12px">{{ message }}</div>{% endfor %}
 {% endwith %}
 <section class="panel">
-  <div class="panel-heading"><div><h2>Upload {{ source_type|title }} biller workbook</h2><p>Excel .xlsx or OpenDocument .ods · Maximum 10 MB · Up to 500 rows</p></div></div>
+  <div class="panel-heading"><div><h2>Upload {{ source_type|title }} biller workbook</h2><p>Excel .xlsx or OpenDocument .ods · Maximum 10 MB · Up to 10,000 rows</p></div></div>
   <form method="post" enctype="multipart/form-data" class="upload-form">
     <label for="project_id">Project</label>
     <select id="project_id" name="project_id" required>
