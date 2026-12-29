@@ -38,7 +38,7 @@ def get_projects():
         ).mappings().all()
 
 
-def get_monthly_rows(project_id, year):
+def get_monthly_rows(project_id, year, site=None)
     # External owns volume/error metrics and both WC/WOC accuracy values.
     # Internal owns only Internal Accuracy. Legacy monthly rows remain fallback.
     if not engine or project_id is None:
@@ -73,6 +73,7 @@ def get_monthly_rows(project_id, year):
                    ) IS NOT NULL THEN audited ELSE 0 END) AS accuracy_woc_weight
             FROM daily_biller_accuracy
             WHERE project_id = :project_id
+              AND (:site IS NULL OR site = :site)
               AND EXTRACT(YEAR FROM work_date) = :year
             GROUP BY project_id, source_type, work_date
         ),
@@ -91,6 +92,7 @@ def get_monthly_rows(project_id, year):
                    NULL::NUMERIC AS accuracy_woc_weight
             FROM daily_accuracy d
             WHERE d.project_id = :project_id
+              AND (:site IS NULL OR d.site = :site)
               AND EXTRACT(YEAR FROM d.work_date) = :year
               AND NOT EXISTS (
                   SELECT 1 FROM daily_biller_totals b
@@ -102,7 +104,7 @@ def get_monthly_rows(project_id, year):
         month_keys AS (
             SELECT report_month
             FROM monthly_metrics
-            WHERE report_year = :year AND project_id = :project_id
+            WHERE report_year = :year AND project_id = :project_id AND :site IS NULL
             UNION
             SELECT EXTRACT(MONTH FROM work_date)::INTEGER
             FROM daily_source_totals
@@ -180,12 +182,13 @@ def get_monthly_rows(project_id, year):
           ON m.project_id = :project_id
          AND m.report_year = :year
          AND m.report_month = k.report_month
+         AND :site IS NULL
         ORDER BY k.report_month
     """
     with engine.begin() as conn:
         ensure_daily_table(conn)
         return conn.execute(
-            text(query), {"year": year, "project_id": project_id}
+            text(query), {"year": year, "project_id": project_id, "site": site}
         ).mappings().all()
 
 
@@ -194,6 +197,9 @@ def dashboard():
     current_year = datetime.now().year
     year = request.args.get("year", current_year, type=int)
     project_id = request.args.get("project_id", type=int)
+    site = request.args.get("site") or None
+    if site not in (None, "Leyte", "Manila"):
+        site = None
     db_status = "Not configured"
     projects = []
     rows = []
@@ -203,13 +209,15 @@ def dashboard():
                 conn.execute(text("SELECT 1"))
             db_status = "Connected"
             projects = get_projects()
-            rows = get_monthly_rows(project_id, year)
+            rows = get_monthly_rows(project_id, year, site)
         except SQLAlchemyError:
             db_status = "Connection error"
     return render_template(
         "dashboard.html",
         year=year,
         project_id=project_id,
+        site=site,
+        sites=["Leyte", "Manila"],
         projects=projects,
         rows=rows,
         db_status=db_status,
@@ -221,6 +229,9 @@ def running_accuracy():
     current_year = datetime.now().year
     year = request.args.get("year", current_year, type=int)
     project_id = request.args.get("project_id", type=int)
+    site = request.args.get("site") or None
+    if site not in (None, "Leyte", "Manila"):
+        site = None
     db_status = "Not configured"
     projects = []
     rows = []
@@ -230,7 +241,7 @@ def running_accuracy():
                 conn.execute(text("SELECT 1"))
             db_status = "Connected"
             projects = get_projects()
-            rows = get_monthly_rows(project_id, year)
+            rows = get_monthly_rows(project_id, year, site)
         except SQLAlchemyError:
             db_status = "Connection error"
     selected_project = next((p for p in projects if p["id"] == project_id), None)
@@ -250,6 +261,9 @@ def accuracy_per_field():
     current_year = datetime.now().year
     year = request.args.get("year", current_year, type=int)
     project_id = request.args.get("project_id", type=int)
+    site = request.args.get("site") or None
+    if site not in (None, "Leyte", "Manila"):
+        site = None
     db_status = "Not configured"
     projects = []
     rows = []
@@ -273,6 +287,7 @@ def accuracy_per_field():
                                     SUM(audited) AS audited_total
                                 FROM daily_biller_accuracy
                                 WHERE project_id = :project_id
+                                  AND (:site IS NULL OR site = :site)
                                   AND source_type = 'EXTERNAL'
                                   AND EXTRACT(YEAR FROM work_date) = :year
                                 GROUP BY EXTRACT(MONTH FROM work_date)
@@ -294,6 +309,7 @@ def accuracy_per_field():
                                 FROM daily_biller_accuracy d
                                 CROSS JOIN LATERAL jsonb_each(d.source_details) AS kv(key, value)
                                 WHERE d.project_id = :project_id
+                                  AND (:site IS NULL OR d.site = :site)
                                   AND d.source_type = 'EXTERNAL'
                                   AND EXTRACT(YEAR FROM d.work_date) = :year
                                   AND regexp_replace(lower(kv.key), '[^a-z0-9]', '', 'g') ~ '^(zb|zc)[0-9]+'
@@ -317,6 +333,7 @@ def accuracy_per_field():
                         {
                             "project_id": project_id,
                             "year": year,
+                            "site": site,
                             "is_saia": bool(next(
                                 (str(p["name"]).strip().upper() == "SAIA" for p in projects if p["id"] == project_id),
                                 False
@@ -372,6 +389,38 @@ def ensure_daily_table(conn):
             imported_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             UNIQUE (project_id, source_type, work_date, biller_name)
         )
+    """))
+    conn.execute(text("""
+        ALTER TABLE daily_accuracy ADD COLUMN IF NOT EXISTS site VARCHAR(20)
+    """))
+    conn.execute(text("""
+        ALTER TABLE daily_biller_accuracy ADD COLUMN IF NOT EXISTS site VARCHAR(20)
+    """))
+    # Backfill from workbook SITE metadata only; records without a source value remain NULL.
+    conn.execute(text("""
+        UPDATE daily_biller_accuracy
+        SET site = CASE
+            WHEN lower(btrim(source_details ->> 'SITE')) IN ('leyte','manila')
+                THEN initcap(lower(btrim(source_details ->> 'SITE')))
+            ELSE site
+        END
+        WHERE site IS NULL AND source_details ? 'SITE'
+    """))
+    conn.execute(text("""
+        ALTER TABLE daily_biller_accuracy
+        DROP CONSTRAINT IF EXISTS daily_biller_accuracy_project_id_source_type_work_date_biller_name_key
+    """))
+    conn.execute(text("""
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_biller_accuracy_site
+        ON daily_biller_accuracy(project_id, source_type, work_date, biller_name, site)
+    """))
+    conn.execute(text("""
+        ALTER TABLE daily_accuracy
+        DROP CONSTRAINT IF EXISTS daily_accuracy_project_id_source_type_work_date_key
+    """))
+    conn.execute(text("""
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_accuracy_site
+        ON daily_accuracy(project_id, source_type, work_date, site)
     """))
     conn.execute(text("""
         ALTER TABLE daily_biller_accuracy
@@ -554,6 +603,7 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
     date_i, billed_i, audited_i, error_i = (
         find("DATE"), find("BILLS PROCESSED"), find("AUDITED"), find("ERROR")
     )
+    site_i = find("SITE")
     user_i, name_i = find("USER"), find("NAME")
     biller_i = user_i if user_i is not None else name_i
     if source_type == "INTERNAL":
@@ -569,6 +619,8 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
                     "PER AUDITED ACCURACY": accuracy_i,
                     "PER AUDITED ACCURACY - WOC": accuracy_woc_i}
         excluded = EXTERNAL_DETAIL_EXCLUSIONS
+    if site_i is None:
+        required["SITE"] = None
     missing = [k for k,v in required.items() if v is None]
     if missing:
         raise ValueError(f"{source_type} workbook is missing required column(s): "+", ".join(missing))
@@ -585,8 +637,13 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
             if not biller:
                 continue
             display_name = str(value_at(row,name_i) or "").strip() if name_i is not None else biller
+            site_value = str(value_at(row, site_i) or "").strip()
+            if site_value.casefold() not in ("leyte", "manila"):
+                raise ValueError(f"SITE must be Leyte or Manila (found: {site_value or 'blank'})")
+            site_value = "Leyte" if site_value.casefold() == "leyte" else "Manila"
             details={}
             details["Biller Display Name"] = display_name
+            details["SITE"] = site_value
             for idx,heading in enumerate(headers):
                 key=normalized_header(heading)
                 if not key or key in excluded or idx>=len(row):
@@ -609,7 +666,7 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
                 raise ValueError("Source Accuracy - WOC cannot exceed 100")
             parsed.append({
                 "biller_name":biller[:120],"display_name":display_name[:120],
-                "project":selected_project,"work_date":parse_work_date(value_at(row,date_i)),
+                "project":selected_project,"site":site_value,"work_date":parse_work_date(value_at(row,date_i)),
                 "billed_processed":parse_number(
                     value_at(row,billed_i),"BILLS PROCESSED",non_numeric_as_blank=True
                 ),
@@ -694,12 +751,12 @@ def confirm_daily_upload(source_type):
             for row in rows:
                 conn.execute(text("""
                     INSERT INTO daily_biller_accuracy
-                      (project_id,source_type,work_date,biller_name,billed_processed,
+                      (project_id,source_type,site,work_date,biller_name,billed_processed,
                        audited,error_count,accuracy_pct,accuracy_woc_pct,source_details,source_file)
                     VALUES
-                      (:project_id,:source_type,:work_date,:biller_name,:billed_processed,
+                      (:project_id,:source_type,:site,:work_date,:biller_name,:billed_processed,
                        :audited,:error_count,:accuracy_pct,:accuracy_woc_pct,CAST(:source_details AS JSONB),:source_file)
-                    ON CONFLICT (project_id,source_type,work_date,biller_name)
+                    ON CONFLICT (project_id,source_type,work_date,biller_name,site)
                     DO UPDATE SET billed_processed=EXCLUDED.billed_processed,
                       audited=EXCLUDED.audited,error_count=EXCLUDED.error_count,
                       accuracy_pct=EXCLUDED.accuracy_pct,
