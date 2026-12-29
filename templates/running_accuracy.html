@@ -16,6 +16,12 @@
         {% endfor %}
       </select>
     </label>
+    <label>SITE
+      <select name="site" onchange="this.form.submit()">
+        <option value="" {% if not site %}selected{% endif %}>All Sites</option>
+        {% for s in sites %}<option value="{{ s }}" {% if site == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+      </select>
+    </label>
     <label>YEAR
       <select name="year" onchange="this.form.submit()">
         {% for y in range(2024, 2031) %}
