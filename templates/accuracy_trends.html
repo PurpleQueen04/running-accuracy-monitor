@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Accuracy Trends · Running Accuracy Monitor{% endblock %}
+{% block content %}
+<section class="page-heading trends-heading">
+  <div><div class="eyebrow">PERFORMANCE ANALYTICS</div><h1>Accuracy Trends</h1><p>Track monthly accuracy movement using separate Internal and External workbook data.</p></div>
+  <form class="filters trends-filters" method="get">
+    <label>PROJECT<select name="project_id" onchange="this.form.submit()"><option value="">All Projects</option>{% for p in projects %}<option value="{{ p.id }}" {% if project_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>
+    <label>SITE<select name="site" onchange="this.form.submit()"><option value="">All Sites</option>{% for s in sites %}<option value="{{ s }}" {% if site == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+    <label>YEAR<select name="year" onchange="this.form.submit()">{% for y in year_options %}<option value="{{ y }}" {% if year == y %}selected{% endif %}>{{ y }}</option>{% endfor %}</select></label>
+  </form>
+</section>
+
+{% if selected_summary %}
+<section class="trends-kpis">
+  <article class="trend-kpi"><span>INTERNAL YEAR AVERAGE</span><strong>{% if selected_summary.internal is not none %}{{ "%.2f"|format(selected_summary.internal) }}%{% else %}—{% endif %}</strong><small>Target 97% · Internal imports only</small></article>
+  <article class="trend-kpi"><span>EXTERNAL ACCURACY · WC</span><strong>{% if selected_summary.external_wc is not none %}{{ "%.2f"|format(selected_summary.external_wc) }}%{% else %}—{% endif %}</strong><small>Target 95% · External imports only</small></article>
+  <article class="trend-kpi"><span>EXTERNAL ACCURACY · WOC</span><strong>{% if selected_summary.external_woc is not none %}{{ "%.2f"|format(selected_summary.external_woc) }}%{% else %}—{% endif %}</strong><small>Target 95% · External imports only</small></article>
+  <article class="trend-kpi"><span>MONTHS WITH DATA</span><strong>{{ selected_summary.month_rows|length }}<small class="kpi-unit"> / 12</small></strong><small>{{ selected_project.name }} · {{ year }}</small></article>
+</section>
+{% else %}
+<section class="trends-kpis">
+  <article class="trend-kpi"><span>ACCESSIBLE PROJECTS</span><strong>{{ summaries|length }}</strong><small>Select a project for its annual averages</small></article>
+  <article class="trend-kpi"><span>INTERNAL SERIES</span><strong>{{ internal_series|length }}</strong><small>Separate project trend lines</small></article>
+  <article class="trend-kpi"><span>EXTERNAL SERIES</span><strong>{{ external_wc_series|length }}</strong><small>WC and WOC remain separate</small></article>
+  <article class="trend-kpi"><span>YEAR</span><strong>{{ year }}</strong><small>Monthly imported accuracy</small></article>
+</section>
+{% endif %}
+
+<div class="trends-chart-grid">
+<section class="panel trends-panel">
+  <div class="panel-heading"><div><h2>Internal Accuracy Trend</h2><p>Monthly weighted average · Target 97%</p></div><span class="trend-target internal-target">97% TARGET</span></div>
+  {% if internal_series %}
+  <div class="trends-svg-wrap"><svg viewBox="0 0 740 190" role="img" aria-label="Internal accuracy monthly trend">
+    {% for tick in [100,95,90,85,80,75,70,65,60,50,0] %}<line x1="38" x2="710" y1="{{ 165-tick*1.35 }}" y2="{{ 165-tick*1.35 }}" stroke="#edf1f6"/><text x="31" y="{{ 169-tick*1.35 }}" text-anchor="end" class="chart-axis-label">{{ tick }}%</text>{% endfor %}
+    {% for month in month_labels %}<text x="{{ 42+loop.index0*60 }}" y="184" text-anchor="middle" class="chart-axis-label">{{ month }}</text>{% endfor %}
+    {% for series in internal_series %}<polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>{% endfor %}
+  </svg></div>
+  <div class="trend-legend">{% for series in internal_series %}<span><i style="background:{{ series.color }}"></i>{{ series.label }}</span>{% endfor %}</div>
+  {% else %}<div class="empty-state"><strong>No Internal accuracy data</strong><span>Import an Internal workbook for this project, site, and year.</span></div>{% endif %}
+</section>
+
+<section class="panel trends-panel">
+  <div class="panel-heading"><div><h2>External Accuracy Trend</h2><p>Monthly weighted average · Target 95%</p></div><span class="trend-target external-target">95% TARGET</span></div>
+  {% if external_wc_series or external_woc_series %}
+  <div class="trends-svg-wrap"><svg viewBox="0 0 740 190" role="img" aria-label="External accuracy monthly trend">
+    {% for tick in [100,95,90,85,80,75,70,65,60,50,0] %}<line x1="38" x2="710" y1="{{ 165-tick*1.35 }}" y2="{{ 165-tick*1.35 }}" stroke="#edf1f6"/><text x="31" y="{{ 169-tick*1.35 }}" text-anchor="end" class="chart-axis-label">{{ tick }}%</text>{% endfor %}
+    {% for month in month_labels %}<text x="{{ 42+loop.index0*60 }}" y="184" text-anchor="middle" class="chart-axis-label">{{ month }}</text>{% endfor %}
+    {% for series in external_wc_series %}<polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>{% endfor %}
+    {% for series in external_woc_series %}<polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="2" stroke-dasharray="6 4" stroke-linecap="round" stroke-linejoin="round" opacity=".8"/>{% endfor %}
+  </svg></div>
+  <div class="trend-legend">{% for series in external_wc_series %}<span><i style="background:{{ series.color }}"></i>{{ series.label }} · WC</span>{% endfor %}{% for series in external_woc_series %}<span><i style="background:{{ series.color }};border-radius:2px"></i>{{ series.label }} · WOC</span>{% endfor %}</div>
+  {% else %}<div class="empty-state"><strong>No External accuracy data</strong><span>Import an External workbook for this project, site, and year.</span></div>{% endif %}
+</section>
+</div>
+
+<section class="panel trends-summary-panel">
+  <div class="panel-heading"><div><h2>Monthly Performance Summary</h2><p>{% if selected_project %}{{ selected_project.name }}{% else %}Per-project results — no cross-project averaging{% endif %} · {{ year }}</p></div><span class="subtle-tag">MONTHLY DETAIL</span></div>
+  <div class="table-wrap"><table class="trends-table">
+    <thead><tr><th>PROJECT</th><th>MONTH</th><th>INTERNAL</th><th>INTERNAL STATUS</th><th>EXTERNAL WC</th><th>EXTERNAL WOC</th><th>EXTERNAL STATUS</th></tr></thead>
+    <tbody>{% for summary in summaries %}{% for row in summary.month_rows %}
+      <tr><td class="month">{{ summary.project }}</td><td>{{ row.month_name }}</td>
+        <td>{% if row.internal is not none %}{{ "%.2f"|format(row.internal) }}%{% else %}—{% endif %}</td>
+        <td>{% if row.internal_status == 'ON TARGET' %}<span class="status-good">ON TARGET</span>{% elif row.internal_status == 'BELOW TARGET' %}<span class="status-warning">BELOW TARGET</span>{% else %}<span class="status-neutral">NO DATA</span>{% endif %}</td>
+        <td>{% if row.external_wc is not none %}{{ "%.2f"|format(row.external_wc) }}%{% else %}—{% endif %}</td>
+        <td>{% if row.external_woc is not none %}{{ "%.2f"|format(row.external_woc) }}%{% else %}—{% endif %}</td>
+        <td>{% if row.external_status == 'ON TARGET' %}<span class="status-good">ON TARGET</span>{% elif row.external_status == 'BELOW TARGET' %}<span class="status-warning">BELOW TARGET</span>{% else %}<span class="status-neutral">NO DATA</span>{% endif %}</td></tr>
+    {% endfor %}{% endfor %}</tbody>
+  </table>
+  {% if not summaries or not summaries|selectattr('month_rows')|list %}<div class="empty-state"><strong>No monthly records available</strong><span>There is no imported accuracy data for the selected filters.</span></div>{% endif %}</div>
+</section>
+
+<section class="panel trends-insights-panel">
+  <div class="panel-heading"><div><h2>Improvement / Decline</h2><p>Latest available month compared with the previous available month.</p></div><span class="subtle-tag">MONTH-OVER-MONTH</span></div>
+  {% if insights %}<div class="insight-grid">{% for item in insights %}
+    <article class="insight-card {% if item.direction == 'Improved' %}insight-up{% elif item.direction == 'Declined' %}insight-down{% else %}insight-flat{% endif %}">
+      <div><strong>{{ item.project }} · {{ item.metric }}</strong><span>{{ item.previous_month }} → {{ item.latest_month }}</span></div>
+      <div class="insight-values"><b>{{ "%.2f"|format(item.latest) }}%</b><small>{% if item.delta > 0 %}+{% endif %}{{ "%.2f"|format(item.delta) }} pts · {{ item.direction }}</small></div>
+    </article>
+  {% endfor %}</div>{% else %}<div class="empty-state"><strong>Not enough monthly data to compare</strong><span>At least two months with imported accuracy are needed.</span></div>{% endif %}
+</section>
+
+<div class="notice"><strong>Calculation and data integrity:</strong> Internal Accuracy uses Internal workbook records only. External WC and WOC use External workbook records only. Monthly and annual averages are weighted by audited volume for records with a source accuracy value. Projects are never combined into one accuracy average. Blank values mean no source accuracy is available; imported history is unchanged.</div>
+{% endblock %}
