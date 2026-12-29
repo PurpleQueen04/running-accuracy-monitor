@@ -38,7 +38,7 @@ def get_projects():
         ).mappings().all()
 
 
-def get_monthly_rows(project_id, year, site=None)
+def get_monthly_rows(project_id, year, site=None):
     # External owns volume/error metrics and both WC/WOC accuracy values.
     # Internal owns only Internal Accuracy. Legacy monthly rows remain fallback.
     if not engine or project_id is None:
