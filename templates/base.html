@@ -33,7 +33,7 @@
       <div class="top-right"><span class="db-pill"><i></i> {{ db_status }}</span>{% if current_account %}<span class="account-label">{{ current_account.full_name }} · {{ current_account.role|upper }}</span><a class="secondary-button" href="{{ url_for('logout') }}">Log out</a>{% endif %}<div class="avatar">{{ current_account.full_name[0]|upper if current_account else "RA" }}</div></div>
     </header>
     {% block content %}{% endblock %}
-    <footer>Running Accuracy Monitor <span>·</span> Independent project workspace</footer>
+    <footer>Running Accuracy Monitor <span>·</span> Fath Cabidog</footer>
   </main>
 </body>
 </html>
