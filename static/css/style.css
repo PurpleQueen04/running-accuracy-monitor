@@ -107,3 +107,14 @@
 .classification-table th:last-child,.classification-table td:last-child{text-align:right}
 .classification-pill{display:inline-block;padding:6px 9px;border-radius:6px;background:var(--blue-soft);color:var(--blue);font-size:10px;font-weight:700}
 @media(max-width:760px){.classification-filters{width:100%;display:grid;grid-template-columns:1fr 1fr}.classification-filters label:last-of-type{grid-column:1/-1}.classification-filters input{width:100%}.classification-filters button{grid-column:1/-1}}
+
+
+/* Account action buttons: match Create Account button shape with distinct shades */
+.account-edit-button,.account-delete-button{display:inline-flex;align-items:center;justify-content:center;min-height:38px;padding:10px 16px;border-radius:8px;font-family:inherit;font-size:11px;font-weight:650;line-height:1;cursor:pointer;list-style:none;text-decoration:none;transition:background .15s,border-color .15s,box-shadow .15s,transform .15s}
+.account-edit-button::-webkit-details-marker{display:none}
+.account-edit-button{border:1px solid #8064d9;background:#8064d9;color:#fff;box-shadow:0 3px 8px #8064d926}
+.account-edit-button:hover{background:#6e52c7;border-color:#6e52c7;box-shadow:0 5px 12px #8064d933}
+.account-delete-button{border:1px solid #dc6262;background:#dc6262;color:#fff;box-shadow:0 3px 8px #dc626226}
+.account-delete-button:hover{background:#c94c4c;border-color:#c94c4c;box-shadow:0 5px 12px #dc626233}
+.account-edit-button:active,.account-delete-button:active{transform:translateY(1px)}
+.account-edit-button:focus-visible,.account-delete-button:focus-visible{outline:3px solid #4568e84a;outline-offset:2px}
