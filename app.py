@@ -271,6 +271,26 @@ def deactivate_account(user_id):
     flash("Account deactivated. Existing imported records are preserved.","success")
     return redirect(url_for("accounts"))
 
+@app.post("/accounts/<int:user_id>/delete")
+@admin_required
+def delete_account(user_id):
+    if user_id==g.user["id"]:
+        flash("You cannot delete your own account.","error")
+        return redirect(url_for("accounts"))
+    with engine.begin() as conn:
+        ensure_auth_tables(conn)
+        target=conn.execute(text("SELECT role,is_active FROM app_users WHERE id=:id FOR UPDATE"),{"id":user_id}).mappings().first()
+        if not target:
+            abort(404)
+        if target["role"]=="admin" and target["is_active"]:
+            count=conn.execute(text("SELECT COUNT(*) FROM app_users WHERE role='admin' AND is_active=TRUE")).scalar_one()
+            if count<=1:
+                flash("Cannot delete the last active Admin account.","error")
+                return redirect(url_for("accounts"))
+        conn.execute(text("DELETE FROM app_users WHERE id=:id"),{"id":user_id})
+    flash("Account deleted. Existing imported records are preserved.","success")
+    return redirect(url_for("accounts"))
+
 
 def get_projects():
     if not engine:
