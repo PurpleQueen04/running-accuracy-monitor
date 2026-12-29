@@ -39,25 +39,46 @@
 
 <section class="panel">
   <div class="panel-heading"><div><h2>Monthly Running Accuracy</h2><p>January – December {{ year }}</p></div><span class="subtle-tag">PROJECT SUMMARY</span></div>
+  {% if project_id %}
   <div class="table-wrap">
-    <table>
-      <thead><tr><th>MONTH</th><th>BILLED PROCESSED</th><th>AUDITED</th><th>ERROR</th><th>EXTERNAL ACCURACY - WC</th><th>INTERNAL ACCURACY</th></tr></thead>
-      <tbody>
-      {% set months = ['January','February','March','April','May','June','July','August','September','October','November','December'] %}
-      {% for m in range(1,13) %}
-        {% set row = (rows | selectattr('report_month', 'equalto', m) | list | first) %}
-        <tr><td class="month">{{ months[m-1] }}</td>
-          <td>{{ row.billed_processed if row and row.billed_processed is not none else '—' }}</td>
-          <td>{{ row.audited if row and row.audited is not none else '—' }}</td>
-          <td>{{ row.error_count if row and row.error_count is not none else '—' }}</td>
-          <td>{% if row and row.external_accuracy_wc is not none %}{{ '%.2f'|format(row.external_accuracy_wc|float) }}%{% else %}—{% endif %}</td>
-          <td>{% if row and row.internal_accuracy is not none %}{{ row.internal_accuracy }}%{% else %}—{% endif %}</td>
+    <table class="matrix-table">
+      <thead>
+        <tr>
+          <th>METRIC</th>
+          {% set months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'] %}
+          {% for month in months %}<th>{{ month }}</th>{% endfor %}
         </tr>
-      {% endfor %}
+      </thead>
+      <tbody>
+        {% set metrics = [
+          ('Billed Processed', 'billed_processed', false),
+          ('Audited', 'audited', false),
+          ('Error', 'error_count', false),
+          ('Disputes', 'disputes', false),
+          ('External Accuracy - WC', 'external_accuracy_wc', true),
+          ('External Accuracy - WOC', 'external_accuracy_woc', true),
+          ('Internal Accuracy', 'internal_accuracy', true)
+        ] %}
+        {% for label, key, is_pct in metrics %}
+        <tr>
+          <td class="month">{{ label }}</td>
+          {% for month_num in range(1,13) %}
+            {% set row = (rows | selectattr('report_month', 'equalto', month_num) | list | first) %}
+            <td>{% if row and row[key] is not none %}{% if is_pct %}{{ '%.2f'|format(row[key]|float) }}%{% else %}{{ row[key]|float|round(0)|int }}{% endif %}{% else %}—{% endif %}</td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
       </tbody>
     </table>
   </div>
-  {% if not rows %}<div class="empty-state"><div class="empty-icon">▤</div><strong>{% if not project_id %}Select a project to view Dashboard results{% else %}No records for {{ year }}{% endif %}</strong><span>{% if not project_id %}Choose a Project and Site above. The Dashboard will show the selected project's monthly results.{% else %}No imported records match this project, site, and year selection.{% endif %}</span></div>{% endif %}
+  {% else %}
+  <div class="empty-state">
+    <div class="empty-icon">⌕</div>
+    <strong>Select a project to view Dashboard results</strong>
+    <span>Choose a project and site above to display the monthly metrics.</span>
+  </div>
+  {% endif %}
+  {% if project_id and not rows %}<div class="empty-state"><div class="empty-icon">▤</div><strong>No records for {{ year }}</strong><span>No imported records match this project and site selection.</span></div>{% endif %}
 </section>
 <div class="notice"><strong>Data integrity:</strong> Blank values mean no source data has been imported. No sample figures or assumed internal accuracy calculations are displayed.</div>
 {% endblock %}
