@@ -225,7 +225,7 @@ def dashboard():
         external_wc = latest_value(month_rows, "external_accuracy_wc")
         external_woc = latest_value(month_rows, "external_accuracy_woc")
         internal = latest_value(month_rows, "internal_accuracy")
-        external_target = 98.5 if str(project["name"]).strip().upper() == "SAIA" else 95.0
+        external_target = 95.0  # SAIA External WC and WOC target
         internal_target = 97.0
         return {
             "project_id": project["id"],
