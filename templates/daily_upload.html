@@ -2,7 +2,7 @@
 {% block title %}{{ source_type }} Daily Upload · Running Accuracy Monitor{% endblock %}
 {% block content %}
 <section class="page-heading">
-  <div><div class="eyebrow">DAILY SOURCE IMPORT</div><h1>{{ source_type|title }} Upload</h1><p>Upload the original biller-level workbook. Choose the project here; the work date is read from the DATE column.</p></div>
+  <div><div class="eyebrow">DAILY SOURCE IMPORT</div><h1>{{ source_type|title }} Upload</h1><p>Upload the original biller-level workbook. Choose the project here; work date and Site are read from the DATE and SITE columns.</p></div>
   <span class="subtle-tag">{{ source_type }} WORKBOOK</span>
 </section>
 {% with messages = get_flashed_messages(with_categories=true) %}
@@ -19,7 +19,7 @@
     <label for="workbook">Choose {{ source_type|title }} workbook</label>
     <input id="workbook" name="workbook" type="file" accept=".xlsx,.ods" required>
     {% if source_type == "INTERNAL" %}
-    <p class="notice">Columns: DATE, USER/NAME, BILLS PROCESSED, AUDITED, ERROR, ACCURACY. Blank numeric values are imported as blank; Site, batch, classification, QC percentage, target, active status, and individual ZB/ZC columns are retained.</p>
+    <p class="notice">Columns: DATE, USER/NAME, BILLS PROCESSED, AUDITED, ERROR, ACCURACY. Blank numeric values are imported as blank; SITE is used to separate Leyte and Manila records; batch, classification, QC percentage, target, active status, and individual ZB/ZC columns are retained.</p>
     {% else %}
     <p class="notice">Columns: DATE, USER/NAME, BILLS PROCESSED, AUDITED, ERROR, PER AUDITED ACCURACY (WC), and PER AUDITED ACCURACY - WOC. The two accuracy values are imported separately from their respective columns. Blank numeric values are imported as blank; individual error columns are retained; FIELDS, ERROR CATEGORY, and ROOT CAUSE are excluded.</p>
     {% endif %}
@@ -30,14 +30,14 @@
 <section class="panel">
   <div class="panel-heading"><div><h2>Import preview</h2><p>{{ filename }} · {{ preview_count }} biller row(s) · showing up to 25 rows</p></div><span class="subtle-tag">READY TO CONFIRM</span></div>
   <div class="table-wrap"><table>
-    <thead><tr><th>WORK DATE</th><th>BILLER</th><th>PROJECT</th><th>BILLED PROCESSED</th><th>AUDITED</th><th>ERROR</th><th>EXTERNAL ACCURACY - WC</th><th>EXTERNAL ACCURACY - WOC</th></tr></thead>
-    <tbody>{% for row in preview %}<tr><td>{{ row.work_date }}</td><td>{{ row.biller_name }}</td><td>{{ row.project }}</td><td>{{ row.billed_processed }}</td><td>{{ row.audited }}</td><td>{{ row.error_count }}</td><td>{% if row.accuracy_pct is not none %}{{ row.accuracy_pct }}%{% endif %}</td><td>{% if row.accuracy_woc_pct is not none %}{{ row.accuracy_woc_pct }}%{% endif %}</td></tr>{% endfor %}</tbody>
+    <thead><tr><th>WORK DATE</th><th>BILLER</th><th>PROJECT</th><th>SITE</th><th>BILLED PROCESSED</th><th>AUDITED</th><th>ERROR</th><th>EXTERNAL ACCURACY - WC</th><th>EXTERNAL ACCURACY - WOC</th></tr></thead>
+    <tbody>{% for row in preview %}<tr><td>{{ row.work_date }}</td><td>{{ row.biller_name }}</td><td>{{ row.project }}</td><td>{{ row.site }}</td><td>{{ row.billed_processed }}</td><td>{{ row.audited }}</td><td>{{ row.error_count }}</td><td>{% if row.accuracy_pct is not none %}{{ row.accuracy_pct }}%{% endif %}</td><td>{% if row.accuracy_woc_pct is not none %}{{ row.accuracy_woc_pct }}%{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
   <form method="post" action="{{ url_for('confirm_daily_upload', source_type=source_type) }}" class="upload-actions">
     <button class="primary-button" type="submit">Confirm Import</button>
     <a href="{{ url_for('daily_upload', source_type=source_type) }}" class="secondary-button">Cancel / Upload Another</a>
   </form>
-  <div class="notice" style="margin-top:12px"><strong>Source detail:</strong> External WC and WOC accuracy are stored separately from their respective source columns; DISPUTE - WOC is retained as an individual numeric detail. <strong>Duplicate protection:</strong> The unique key is Project + Source + Date + Biller. Re-importing one biller updates only that biller and does not overwrite other billers.</div>
+  <div class="notice" style="margin-top:12px"><strong>Source detail:</strong> External WC and WOC accuracy are stored separately from their respective source columns; DISPUTE - WOC is retained as an individual numeric detail. <strong>Duplicate protection:</strong> The unique key is Project + Source + Site + Date + Biller. Re-importing one biller updates only that biller and does not overwrite other billers.</div>
 </section>
 {% endif %}
 {% endblock %}
