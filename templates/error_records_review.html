@@ -90,7 +90,33 @@
 </dialog>
 
 <style>
-  .qc-response-button { white-space: nowrap; min-width: 154px; }
+  .qc-response-button { white-space:normal; min-width:0; width:100%; padding:7px 6px; font-size:9px; line-height:1.25; }
+  /* Keep the complete QC review table within the page width. */
+  .error-review-table-wrap { overflow-x:hidden; }
+  .error-review-table { width:100%; min-width:0; max-width:100%; table-layout:fixed; }
+  .error-review-table th { padding:9px 5px; font-size:7px; letter-spacing:.25px; white-space:normal; overflow-wrap:anywhere; }
+  .error-review-table td { padding:9px 5px; font-size:9px; line-height:1.35; white-space:normal!important; overflow-wrap:anywhere; word-break:normal; }
+  .error-review-table th:first-child,.error-review-table td:first-child { padding-left:8px; }
+  .error-review-table th:nth-child(1),.error-review-table td:nth-child(1) { width:9%; }
+  .error-review-table th:nth-child(2),.error-review-table td:nth-child(2) { width:8%; }
+  .error-review-table th:nth-child(3),.error-review-table td:nth-child(3) { width:10%; }
+  .error-review-table th:nth-child(4),.error-review-table td:nth-child(4) { width:8%; }
+  .error-review-table th:nth-child(5),.error-review-table td:nth-child(5) { width:14%; }
+  .error-review-table th:nth-child(6),.error-review-table td:nth-child(6) { width:14%; }
+  .error-review-table th:nth-child(7),.error-review-table td:nth-child(7) { width:14%; }
+  .error-review-table th:nth-child(8),.error-review-table td:nth-child(8) { width:8%; }
+  .error-review-table th:nth-child(9),.error-review-table td:nth-child(9) { width:15%; }
+  .error-project-cell,.error-pro-cell,.error-username-cell,.error-detail-cell,.error-comment-cell,.error-explanation-cell,.error-qc-cell { min-width:0!important; max-width:none!important; }
+  .error-project-cell,.error-date-cell,.error-pro-cell,.error-username-cell { white-space:normal!important; }
+  .error-qc-cell { min-width:0!important; }
+  .error-qc-cell .primary-button { min-width:0; width:100%; white-space:normal; }
+  @media(max-width:760px) {
+    .error-review-table { min-width:0; }
+    .error-review-table th { padding:7px 3px; font-size:6px; }
+    .error-review-table td { padding:7px 3px; font-size:8px; }
+    .error-review-table th:first-child,.error-review-table td:first-child { padding-left:5px; }
+    .qc-response-button { font-size:8px; }
+  }
   .qc-response-dialog {
     width: min(560px, calc(100vw - 32px));
     max-width: 560px;
