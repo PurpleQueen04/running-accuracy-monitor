@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Upload Error Records · Running Accuracy Monitor{% endblock %}
+{% block content %}
+<section class="page-heading"><div><div class="eyebrow">ERROR RECORDS</div><h1>Upload Error Records</h1><p>Start a new Error Records import in this website.</p></div></section>
+{% with messages = get_flashed_messages(with_categories=true) %}{% for category,message in messages %}<div class="notice notice-{{ category }}">{{ message }}</div>{% endfor %}{% endwith %}
+<section class="panel account-panel"><form method="post" enctype="multipart/form-data" class="account-form">
+<label>PROJECT<select name="project_id" required>{% for p in projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></label>
+<label>SITE<select name="site" required><option value="">Select site</option><option value="Leyte">Leyte</option><option value="Manila">Manila</option></select></label>
+<label>ERROR WORKBOOK (.xlsx / .ods)<input type="file" name="file" accept=".xlsx,.ods" required></label>
+<p>Required columns: USERNAME and PRO / PRO NUMBER. Other recognized fields include BILLED DATE, SOURCE, AUDIT TYPE, BILLER NAME, ID NUMBER, AUDITOR, ZB FIELD, and ERROR DETAILS.</p>
+<button class="primary-button" type="submit">Import Error Records</button></form></section>
+{% endblock %}
