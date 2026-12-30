@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block title %}Daily Accuracy · Running Accuracy Monitor{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div>
+    <div class="eyebrow">PROJECT PERFORMANCE</div>
+    <h1>Daily Accuracy</h1>
+    <p>Daily project-wide accuracy across all billers and sites in your assigned project.</p>
+  </div>
+  <form class="daily-month-filter" method="get">
+    <label for="daily-month">SELECT MONTH</label>
+    <div class="daily-month-control">
+      <span class="daily-month-icon" aria-hidden="true">▦</span>
+      <input id="daily-month" type="month" name="month" value="{{ month }}" onchange="this.form.submit()" aria-label="Select month">
+      <span class="daily-month-hint">Choose a month to view your daily results</span>
+    </div>
+  </form>
+</section>
+
+<section class="panel" style="margin-bottom:18px">
+  <div class="panel-heading"><div><h2>Project Assignment</h2><p>Fixed from your Supervisor account assignment</p></div><span class="subtle-tag">ASSIGNED SCOPE</span></div>
+  <div class="assignment-chips">
+    <div class="assignment-chip"><span>PROJECT</span><strong>{% if assigned_projects %}{% for p in assigned_projects %}{{ p.name }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}Not assigned{% endif %}</strong></div>
+    
+  </div>
+</section>
+
+{% if not assigned_projects %}
+<section class="panel"><div class="empty-state"><strong>No project assigned</strong><span>Please ask your Admin to assign a project and site to your account.</span></div></section>
+{% elif not project_views or not (project_views|selectattr('has_data')|list) %}
+<section class="panel"><div class="empty-state"><strong>No project-wide daily accuracy records for {{ month }}</strong><span>Your daily accuracy will appear here after Internal and External workbooks are imported for your assigned project.</span></div></section>
+{% endif %}
+
+{% for project in project_views %}
+<section class="panel daily-accuracy-panel">
+  <div class="panel-heading">
+    <div><h2>{{ project.name }}</h2><p>All billers · All sites · {{ month }}</p></div>
+    {% if not project.has_data %}<span class="status-neutral">NO DATA</span>{% elif project.rows|selectattr('below')|list %}<span class="status-warning">BELOW TARGET</span>{% else %}<span class="status-good">ON TARGET</span>{% endif %}
+  </div>
+
+  <section class="accuracy-strip daily-accuracy-strip">
+    <article><span>INTERNAL ACCURACY</span><strong>{% if project.latest.internal is not none %}{{ '%.2f'|format(project.latest.internal) }}%{% else %}—{% endif %}</strong><small>Target: 97%</small></article>
+    <article><span>EXTERNAL ACCURACY · WC</span><strong>{% if project.latest.external_wc is not none %}{{ '%.2f'|format(project.latest.external_wc) }}%{% else %}—{% endif %}</strong><small>Target: 95%</small></article>
+    <article><span>EXTERNAL ACCURACY · WOC</span><strong>{% if project.latest.external_woc is not none %}{{ '%.2f'|format(project.latest.external_woc) }}%{% else %}—{% endif %}</strong><small>Target: 95%</small></article>
+    <article><span>EXTERNAL PROJECTED WOC</span><strong>{% if project.latest.projected_woc is not none %}{{ '%.2f'|format(project.latest.projected_woc) }}%{% else %}—{% endif %}</strong><small>Target: 95%</small></article>
+  </section>
+
+  {% if project.chart_series %}
+  <section class="panel daily-chart-panel">
+    <div class="panel-heading"><div><h2>Daily Accuracy Trend</h2><p>Daily imported values · {{ month }}</p></div><span class="subtle-tag">DAILY TREND</span></div>
+    <div class="daily-chart-wrap">
+      <svg viewBox="0 0 900 330" role="img" aria-label="Daily Internal and External accuracy trend">
+        {% for tick in [100,90,80,70,60,50] %}
+          <line x1="62" x2="850" y1="{{ 250 - ((tick - 50) * 4) }}" y2="{{ 250 - ((tick - 50) * 4) }}" stroke="#e7ebf0" stroke-width="1"/>
+          <text x="50" y="{{ 254 - ((tick - 50) * 4) }}" text-anchor="end" fill="#8792a1" font-size="12">{{ '%.0f'|format(tick) }}%</text>
+        {% endfor %}
+        {% for series in project.chart_series %}
+          <polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          {% for point in series.point_details %}
+            <circle cx="{{ point.x }}" cy="{{ point.y }}" r="3.5" fill="{{ series.color }}" stroke="#fff" stroke-width="1.5"/>
+            <text x="{{ point.x }}" y="{{ point.y|float - 10 - loop.index0 * 0 }}" text-anchor="middle" fill="{{ series.color }}" font-size="10" font-weight="700">{{ point.value }}%</text>
+          {% endfor %}
+        {% endfor %}
+        {% for row in project.rows %}
+          <text x="{{ 60 + loop.index0 * (780 / (project.rows|length - 1 if project.rows|length > 1 else 1)) }}" y="282" text-anchor="end" transform="rotate(-38 {{ 60 + loop.index0 * (780 / (project.rows|length - 1 if project.rows|length > 1 else 1)) }} 282)" fill="#8993a0" font-size="10">{{ row.date.strftime('%b %d') }}</text>
+        {% endfor %}
+      </svg>
+    </div>
+    <div class="trend-legend">{% for series in project.chart_series %}<span><i style="background:{{ series.color }}"></i>{{ series.label }}</span>{% endfor %}</div>
+  </section>
+  {% endif %}
+
+  <div class="table-wrap">
+    <table class="comparison-table daily-accuracy-table">
+      <thead><tr><th>DATE</th><th>INTERNAL ACCURACY</th><th>EXTERNAL ACCURACY · WC</th><th>EXTERNAL ACCURACY · WOC</th><th>PROJECTED WOC</th><th>STATUS</th></tr></thead>
+      <tbody>
+        {% for row in project.rows %}
+        <tr>
+          <td class="month">{{ row.date.strftime('%b %d, %Y') }}</td>
+          <td class="{% if row.internal_below %}accuracy-below{% endif %}">{% if row.internal is not none %}{{ '%.2f'|format(row.internal) }}%{% else %}—{% endif %}</td>
+          <td class="{% if row.external_wc_below %}accuracy-below{% endif %}">{% if row.external_wc is not none %}{{ '%.2f'|format(row.external_wc) }}%{% else %}—{% endif %}</td>
+          <td class="{% if row.external_woc_below %}accuracy-below{% endif %}">{% if row.external_woc is not none %}{{ '%.2f'|format(row.external_woc) }}%{% else %}—{% endif %}</td>
+          <td class="{% if row.projected_woc_below %}accuracy-below{% endif %}">{% if row.projected_woc is not none %}{{ '%.2f'|format(row.projected_woc) }}%{% else %}—{% endif %}</td>
+          <td>{% if row.below %}<span class="status-warning">BELOW TARGET</span>{% elif row.internal is not none or row.external_wc is not none or row.external_woc is not none or row.projected_woc is not none %}<span class="status-good">ON TARGET</span>{% else %}<span class="status-neutral">NO VALUE</span>{% endif %}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="empty-table">No daily accuracy records for this project and month.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endfor %}
+
+<div class="notice"><strong>Accuracy source:</strong> Values are project-wide weighted daily accuracy across all billers and sites in your assigned project. Supervisor access is read-only. Internal target is 97%; External WC and WOC target is 95%. This page does not recalculate accuracy and does not change your existing Dashboard, imports, or reports.</div>
+<style>
+.daily-month-filter{display:flex;flex-direction:column;gap:7px;min-width:245px;padding:12px 14px;background:#fff;border:1px solid #e6ebf1;border-radius:14px;box-shadow:0 5px 18px rgba(25,42,70,.06)}
+.daily-month-filter>label{font-size:10px;font-weight:800;letter-spacing:.11em;color:#718096}
+.daily-month-control{display:grid;grid-template-columns:34px minmax(0,1fr);align-items:center;column-gap:8px}
+.daily-month-icon{width:34px;height:34px;display:grid;place-items:center;border-radius:10px;background:#eaf7f1;color:#23845f;font-size:18px}
+.daily-month-control input[type="month"]{width:100%;min-width:0;border:1px solid #dce4ec;border-radius:9px;background:#f9fbfc;color:#243244;padding:9px 10px;font:600 14px inherit;min-height:40px;outline:none;transition:border-color .18s,box-shadow .18s,background .18s}
+.daily-month-control input[type="month"]:hover{border-color:#a9cdbd;background:#fff}
+.daily-month-control input[type="month"]:focus{border-color:#43a982;background:#fff;box-shadow:0 0 0 3px rgba(67,169,130,.15)}
+.daily-month-hint{grid-column:2;color:#8793a2;font-size:10px;line-height:1.35;margin-top:2px}
+@media(max-width:700px){.daily-chart-wrap{overflow-x:auto}.daily-chart-wrap svg{min-width:760px}.daily-month-filter{width:100%;min-width:0}.page-heading{gap:14px;align-items:stretch}.daily-month-control{max-width:100%}}
+.assignment-chips{display:flex;gap:12px;flex-wrap:wrap;padding:0 2px 8px}
+.assignment-chip{background:#f6f8fb;border:1px solid #e5eaf0;border-radius:10px;padding:10px 14px;min-width:150px;display:flex;flex-direction:column;gap:4px}
+.assignment-chip span{font-size:10px;font-weight:700;letter-spacing:.08em;color:#7b8794}
+.assignment-chip strong{font-size:14px;color:#243244}
+.daily-accuracy-panel{margin-bottom:18px}
+.daily-accuracy-strip{margin-bottom:16px}
+.daily-chart-panel{margin-bottom:18px;padding:18px 20px;border:1px solid #edf0f4;border-radius:14px;background:#fff;box-shadow:0 5px 20px rgba(25,42,70,.045)}
+.daily-chart-wrap{padding:8px 4px 0;overflow:hidden}.daily-chart-wrap svg{min-width:620px}.daily-chart-panel .panel-heading h2{font-size:18px;font-weight:750;color:#263447}.daily-chart-panel .panel-heading p{font-size:12px;color:#8993a0}
+.daily-chart-wrap svg{display:block;width:100%;height:auto;overflow:visible}.daily-chart-panel .subtle-tag{border-radius:99px;background:#eef3fb;color:#52719e;padding:6px 12px;font-size:9px;font-weight:800;letter-spacing:.08em}
+.daily-accuracy-table th,.daily-accuracy-table td{white-space:nowrap}
+.accuracy-below{color:#b42318;font-weight:800;background:#fff6f5}
+.empty-table{text-align:center;padding:22px;color:#7a8797}
+@media(max-width:700px){.daily-accuracy-table{min-width:680px}}
+</style>
+{% endblock %}
