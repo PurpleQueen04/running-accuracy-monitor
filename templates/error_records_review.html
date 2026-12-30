@@ -15,6 +15,20 @@
 <section class="panel error-review-panel">
   <div class="error-review-toolbar">
     <form method="get" action="{{ url_for('error_records_review') }}" class="error-date-filter">
+      <label for="error-record-project">PROJECT</label>
+      <select id="error-record-project" name="project" onchange="this.form.submit()">
+        <option value="">All Projects</option>
+        {% for p in projects %}
+          <option value="{{ p.id }}" {% if selected_project == p.id %}selected{% endif %}>{{ p.name }}</option>
+        {% endfor %}
+      </select>
+      <label for="error-record-site">SITE</label>
+      <select id="error-record-site" name="site" onchange="this.form.submit()">
+        <option value="">All Sites</option>
+        {% for site in site_options %}
+          <option value="{{ site }}" {% if selected_site == site %}selected{% endif %}>{{ site }}</option>
+        {% endfor %}
+      </select>
       <label for="error-record-date">BILLED DATE</label>
       <select id="error-record-date" name="date" onchange="this.form.submit()">
         <option value="" {% if not selected_date %}selected{% endif %}>All Dates</option>
@@ -22,7 +36,7 @@
           <option value="{{ d.isoformat() }}" {% if selected_date == d.isoformat() %}selected{% endif %}>{{ d.strftime("%b %d, %Y") }}</option>
         {% endfor %}
       </select>
-      {% if selected_date %}<a class="error-clear-filter" href="{{ url_for('error_records_review') }}">Clear filter</a>{% endif %}
+      {% if selected_date or selected_site or selected_project %}<a class="error-clear-filter" href="{{ url_for('error_records_review') }}">Clear filters</a>{% endif %}
     </form>
     <div class="error-record-count"><strong>{{ records|length }}</strong> records shown{% if selected_date %}<span>· {{ selected_date }}</span>{% endif %}</div>
   </div>
