@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}My Dashboard · Running Accuracy Monitor{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div>
+    <div class="eyebrow">PERSONAL PERFORMANCE</div>
+    <h1>My Dashboard</h1>
+    <p>Your billing volume, audit results, and accuracy performance.</p>
+  </div>
+  <form class="filters" method="get">
+    <label>YEAR
+      <select name="year" onchange="this.form.submit()">
+        {% for y in range(2024, 2031) %}
+          <option value="{{ y }}" {% if year == y %}selected{% endif %}>{{ y }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </form>
+</section>
+
+<section class="panel" style="margin-bottom:18px">
+  <div class="panel-heading">
+    <div><h2>My Assignment</h2><p>Fixed from your account assignment</p></div>
+    <span class="subtle-tag">ASSIGNED SCOPE</span>
+  </div>
+  <div style="display:flex;gap:12px;flex-wrap:wrap;padding:0 2px 8px">
+    <div class="assignment-chip"><span>PROJECT</span><strong>{% if assigned_projects %}{% for p in assigned_projects %}{{ p.name }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}Not assigned{% endif %}</strong></div>
+    <div class="assignment-chip"><span>SITE</span><strong>{{ site or 'Not assigned' }}</strong></div>
+    <div class="assignment-chip"><span>USERNAME</span><strong>{{ current_account.biller_username }}</strong></div>
+  </div>
+</section>
+
+<section class="dashboard-kpis">
+  <article class="stat-card"><div class="stat-label">BILLED PROCESSED</div><div class="stat-value">{{ totals.billed|round(0)|int if totals.billed else '—' }}</div><div class="stat-note">Your total · {{ year }}</div></article>
+  <article class="stat-card"><div class="stat-label">AUDITED</div><div class="stat-value">{{ totals.audited|round(0)|int if totals.audited else '—' }}</div><div class="stat-note">Your total · {{ year }}</div></article>
+  <article class="stat-card"><div class="stat-label">ERRORS</div><div class="stat-value">{{ totals.errors|round(0)|int if totals.errors else '—' }}</div><div class="stat-note">External imported total · {{ year }}</div></article>
+  <article class="stat-card"><div class="stat-label">DISPUTES</div><div class="stat-value">{{ totals.disputes|round(0)|int if totals.disputes else '—' }}</div><div class="stat-note">Dispute - WOC · {{ year }}</div></article>
+</section>
+
+{% if not assigned_projects %}
+<section class="panel"><div class="empty-state"><strong>No project assigned</strong><span>Please ask your Admin to assign a project and site to your account.</span></div></section>
+{% elif not project_dashboards or not (project_dashboards|selectattr('has_data')|list) %}
+<section class="panel"><div class="empty-state"><strong>No accuracy data available for {{ year }}</strong><span>Your dashboard will populate after your assigned project imports your biller records for {{ current_account.biller_username }} at {{ site }}.</span></div></section>
+{% endif %}
+
+{% for project in project_dashboards %}
+<section class="panel dashboard-panel biller-project-panel">
+  <div class="panel-heading">
+    <div><h2>{{ project.name }}</h2><p>{{ site }} · {{ year }} · Your imported biller records only</p></div>
+    {% if not project.has_data %}<span class="status-neutral">NO DATA</span>{% elif project.below %}<span class="status-warning">BELOW TARGET</span>{% else %}<span class="status-good">ON TARGET</span>{% endif %}
+  </div>
+
+  <section class="accuracy-strip biller-accuracy-strip">
+    <article><span>INTERNAL ACCURACY</span><strong>{% if project.latest_internal is not none %}{{ '%.2f'|format(project.latest_internal) }}%{% else %}—{% endif %}</strong><small>Target: 97%</small></article>
+    <article><span>EXTERNAL ACCURACY · WC</span><strong>{% if project.latest_wc is not none %}{{ '%.2f'|format(project.latest_wc) }}%{% else %}—{% endif %}</strong><small>Target: 95%</small></article>
+    <article><span>EXTERNAL ACCURACY · WOC</span><strong>{% if project.latest_woc is not none %}{{ '%.2f'|format(project.latest_woc) }}%{% else %}—{% endif %}</strong><small>Target: 95%</small></article>
+  </section>
+
+  <div class="dashboard-two-col biller-dashboard-columns">
+    <section class="panel dashboard-panel">
+      <div class="panel-heading"><div><h2>My Accuracy Trend</h2><p>Monthly source accuracy · {{ year }}</p></div><span class="subtle-tag">MONTHLY TREND</span></div>
+      {% if project.trend_series %}
+      <div class="trend-chart-wrap" style="padding:8px 14px 0 8px">
+        <svg viewBox="0 0 760 260" role="img" aria-label="Your monthly internal and external accuracy trend" style="display:block;width:100%;height:auto;overflow:visible">
+          {% for tick in [80,85,90,95,100] %}
+            <line x1="42" x2="730" y1="{{ 204 - (tick - 80) * 7.2 }}" y2="{{ 204 - (tick - 80) * 7.2 }}" stroke="#dfe5ec" stroke-width="1"/>
+            <text x="34" y="{{ 208 - (tick - 80) * 7.2 }}" text-anchor="end" fill="#7a8797" font-size="11">{{ tick }}%</text>
+          {% endfor %}
+          {% for month in month_labels %}
+            <text x="{{ 48 + loop.index0 * 58 }}" y="238" text-anchor="middle" fill="#7a8797" font-size="10">{{ month }}</text>
+          {% endfor %}
+          {% for series in project.trend_series %}
+            <polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          {% endfor %}
+        </svg>
+      </div>
+      <div class="trend-legend">{% for series in project.trend_series %}<span><i style="background:{{ series.color }}"></i>{{ series.label }}</span>{% endfor %}</div>
+      {% else %}
+      <div class="empty-state"><strong>No accuracy trend yet</strong><span>No internal or external accuracy values were imported for this project, site, and biller.</span></div>
+      {% endif %}
+    </section>
+
+    <section class="panel dashboard-panel">
+      <div class="panel-heading"><div><h2>Below Target Summary</h2><p>Latest available month compared with target</p></div><span class="subtle-tag">MY STATUS</span></div>
+      {% if project.below %}
+      <div class="attention-list">
+        {% for item in project.below %}
+        <div class="attention-row">
+          <div><strong>{{ item.label }}</strong><span>Needs improvement</span></div>
+          <div class="attention-values"><b>{{ '%.2f'|format(item.value) }}%</b><small>Target {{ '%.2f'|format(item.target) }}%</small></div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="empty-state"><strong>{% if project.has_data %}All available metrics are on target{% else %}No target status available{% endif %}</strong><span>{% if project.has_data %}Your latest available Internal and External accuracy values meet their targets.{% else %}Accuracy status will appear when data is imported.{% endif %}</span></div>
+      {% endif %}
+    </section>
+  </div>
+
+  <div class="table-wrap biller-monthly-wrap">
+    <table class="comparison-table">
+      <thead><tr><th>MONTH</th><th>BILLED</th><th>AUDITED</th><th>ERRORS</th><th>DISPUTES</th><th>INTERNAL</th><th>EXTERNAL WC</th><th>EXTERNAL WOC</th></tr></thead>
+      <tbody>
+        {% for row in project.monthly %}
+        <tr>
+          <td class="month">{{ row.month }}</td>
+          <td>{{ row.billed|round(0)|int if row.billed is not none else '—' }}</td>
+          <td>{{ row.audited|round(0)|int if row.audited is not none else '—' }}</td>
+          <td>{{ row.errors|round(0)|int if row.errors is not none else '—' }}</td>
+          <td>{{ row.disputes|round(0)|int if row.disputes is not none else '—' }}</td>
+          <td>{% if row.internal is not none %}{{ '%.2f'|format(row.internal) }}%{% else %}—{% endif %}</td>
+          <td>{% if row.external_wc is not none %}{{ '%.2f'|format(row.external_wc) }}%{% else %}—{% endif %}</td>
+          <td>{% if row.external_woc is not none %}{{ '%.2f'|format(row.external_woc) }}%{% else %}—{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endfor %}
+
+<div class="notice"><strong>Data source:</strong> Your metrics are matched using your assigned project, fixed site, and exact imported USER value. External is the source for billed volume, audited, errors, and External accuracy; Internal is the source for Internal accuracy. No accuracy values are recalculated or combined across projects.</div>
+<style>
+.assignment-chip{background:#f6f8fb;border:1px solid #e5eaf0;border-radius:10px;padding:10px 14px;min-width:150px;display:flex;flex-direction:column;gap:4px}
+.assignment-chip span{font-size:10px;font-weight:700;letter-spacing:.08em;color:#7b8794}
+.assignment-chip strong{font-size:14px;color:#243244}
+.biller-project-panel{margin-bottom:18px}
+.biller-accuracy-strip{margin-bottom:16px}
+.biller-dashboard-columns{grid-template-columns:minmax(0,1.4fr) minmax(260px,.8fr)}
+.biller-monthly-wrap{margin-top:18px}
+@media(max-width:900px){.biller-dashboard-columns{grid-template-columns:1fr}}
+</style>
+{% endblock %}
