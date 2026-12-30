@@ -1,6 +1,39 @@
 {% extends "base.html" %}
 {% block title %}Below Target Billers · Running Accuracy Monitor{% endblock %}
 {% block content %}
+<style>
+  .below-target-filters .period-picker { min-width: 190px; }
+  .below-target-filters .period-picker-label {
+    display:block; margin:0 0 7px; color:var(--muted, #64748b);
+    font-size:11px; font-weight:800; letter-spacing:.08em;
+  }
+  .below-target-filters .period-picker-control { position:relative; }
+  .below-target-filters .period-picker-control input {
+    box-sizing:border-box; width:100%; min-width:190px; height:44px;
+    padding:0 42px 0 42px; border:1px solid var(--border, #dbe2ea);
+    border-radius:12px; background:var(--surface, #fff); color:var(--text, #172033);
+    font:600 14px/1 inherit; box-shadow:0 1px 2px rgba(15,23,42,.04);
+    transition:border-color .18s ease, box-shadow .18s ease;
+    color-scheme:light;
+  }
+  .below-target-filters .period-picker-control input:hover { border-color:#94a3b8; }
+  .below-target-filters .period-picker-control input:focus {
+    outline:none; border-color:#647eea; box-shadow:0 0 0 3px rgba(100,126,234,.14);
+  }
+  .below-target-filters .period-picker-control:before {
+    content:""; position:absolute; z-index:1; left:14px; top:50%;
+    width:17px; height:17px; transform:translateY(-50%); pointer-events:none;
+    background-repeat:no-repeat; background-position:center; background-size:contain;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='5' width='18' height='16' rx='2'/%3E%3Cpath d='M16 3v4M8 3v4M3 10h18'/%3E%3C/svg%3E");
+  }
+  .below-target-filters .period-picker-control input::-webkit-calendar-picker-indicator {
+    cursor:pointer; opacity:.72; padding:5px; margin-right:-27px;
+  }
+  @media (max-width:640px) {
+    .below-target-filters .period-picker,
+    .below-target-filters .period-picker-control input { width:100%; }
+  }
+</style>
 <section class="page-heading">
   <div>
     <div class="eyebrow">BILLER PERFORMANCE MONITORING</div>
@@ -10,7 +43,7 @@
 </section>
 
 <section class="panel" style="margin-bottom:18px">
-  <form method="get" class="filter-grid" style="display:flex;gap:12px;align-items:end;flex-wrap:wrap">
+  <form method="get" class="filter-grid below-target-filters" style="display:flex;gap:14px;align-items:end;flex-wrap:wrap">
     {% if projects|length > 1 %}
     <label>PROJECT
       <select name="project_id" onchange="this.form.submit()">
@@ -27,12 +60,18 @@
       </select>
     </label>
     {% if period_type == 'month' %}
-    <label>SELECT MONTH
-      <input type="month" name="month" value="{{ month }}" onchange="this.form.submit()">
+    <label class="period-picker">
+      <span class="period-picker-label">SELECT MONTH</span>
+      <span class="period-picker-control">
+        <input type="month" name="month" value="{{ month }}" aria-label="Select month" onchange="this.form.submit()">
+      </span>
     </label>
     {% else %}
-    <label>SELECT DATE
-      <input type="date" name="date" value="{{ selected_date }}" onchange="this.form.submit()">
+    <label class="period-picker">
+      <span class="period-picker-label">SELECT DATE</span>
+      <span class="period-picker-control">
+        <input type="date" name="date" value="{{ selected_date }}" aria-label="Select date" onchange="this.form.submit()">
+      </span>
     </label>
     {% endif %}
     <label>SITE
