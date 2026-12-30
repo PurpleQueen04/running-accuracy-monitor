@@ -122,7 +122,7 @@ def enforce_login():
             exists = conn.execute(text("SELECT EXISTS(SELECT 1 FROM app_users)")).scalar_one()
         return redirect(url_for("login" if exists else "setup", next=request.path))
     g.user = user
-    if user["role"] == "biller" and request.endpoint not in ("dashboard", "my_error_records"):
+    if user["role"] == "biller" and request.endpoint not in ("dashboard", "my_error_records", "my_notifications", "mark_notification_read"):
         return redirect(url_for("my_error_records"))
 
 
@@ -2309,3 +2309,188 @@ def health():
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.getenv("PORT", "5000")), debug=True)
+
+
+# Additional Instructions / Announcements
+def ensure_notification_tables(conn):
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS announcements (
+            id BIGSERIAL PRIMARY KEY, title VARCHAR(180) NOT NULL, body TEXT NOT NULL,
+            priority VARCHAR(12) NOT NULL DEFAULT 'NORMAL' CHECK (priority IN ('NORMAL','IMPORTANT','URGENT')),
+            audience VARCHAR(12) NOT NULL CHECK (audience IN ('ALL','PROJECT','SITE','BILLER')),
+            project_id BIGINT REFERENCES projects(id), site VARCHAR(20), biller_username VARCHAR(120),
+            expires_at DATE, is_archived BOOLEAN NOT NULL DEFAULT FALSE,
+            created_by BIGINT REFERENCES app_users(id) ON DELETE SET NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    """))
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS announcement_reads (
+            announcement_id BIGINT NOT NULL REFERENCES announcements(id) ON DELETE CASCADE,
+            user_id BIGINT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+            read_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (announcement_id,user_id)
+        )
+    """))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS idx_announcements_active ON announcements(is_archived,expires_at,created_at DESC)"))
+
+
+def _announcement_visible_sql():
+    return """
+      a.is_archived=FALSE AND (a.expires_at IS NULL OR a.expires_at >= CURRENT_DATE)
+      AND (
+        a.audience='ALL'
+        OR (a.audience='BILLER' AND lower(a.biller_username)=lower(:username))
+        OR (a.audience='SITE' AND a.site=:site AND
+            (a.project_id IS NULL OR EXISTS (SELECT 1 FROM user_project_assignments up WHERE up.user_id=:uid AND up.project_id=a.project_id)))
+        OR (a.audience='PROJECT' AND EXISTS
+            (SELECT 1 FROM user_project_assignments up WHERE up.user_id=:uid AND up.project_id=a.project_id)
+            AND (a.site IS NULL OR a.site=:site))
+      )
+    """
+
+
+@app.context_processor
+def notification_context():
+    user=getattr(g,"user",None)
+    unread_notifications=0
+    if user and user["role"]=="biller" and engine:
+        try:
+            with engine.begin() as conn:
+                ensure_auth_tables(conn)
+                ensure_notification_tables(conn)
+                unread_notifications=conn.execute(text("""
+                    SELECT COUNT(*) FROM announcements a
+                    WHERE """ + _announcement_visible_sql() + """
+                    AND NOT EXISTS (SELECT 1 FROM announcement_reads r
+                                    WHERE r.announcement_id=a.id AND r.user_id=:uid)
+                """),{"uid":user["id"],"username":user["biller_username"],"site":user["assigned_site"]}).scalar_one()
+        except SQLAlchemyError:
+            unread_notifications=0
+    return {"unread_notifications":unread_notifications}
+
+
+def _announcement_values():
+    title=(request.form.get("title") or "").strip()
+    body=(request.form.get("body") or "").strip()
+    priority=(request.form.get("priority") or "NORMAL").upper()
+    audience=(request.form.get("audience") or "PROJECT").upper()
+    project_id=request.form.get("project_id",type=int)
+    site=(request.form.get("site") or "").strip() or None
+    biller_username=(request.form.get("biller_username") or "").strip() or None
+    raw_expiry=(request.form.get("expires_at") or "").strip()
+    try:
+        expires_at=date.fromisoformat(raw_expiry) if raw_expiry else None
+    except ValueError:
+        raise ValueError("Invalid expiration date.")
+    if not title or len(title)>180 or not body:
+        raise ValueError("Enter an announcement title and instruction.")
+    if priority not in ("NORMAL","IMPORTANT","URGENT") or audience not in ("ALL","PROJECT","SITE","BILLER"):
+        raise ValueError("Invalid priority or audience.")
+    if audience=="ALL" and g.user["role"]!="admin":
+        raise ValueError("Only Admin can post to all billers.")
+    if audience in ("PROJECT","SITE") and not project_id:
+        raise ValueError("Select a project for this audience.")
+    if audience=="BILLER" and not biller_username:
+        raise ValueError("Enter the exact imported biller USERNAME.")
+    if site not in (None,"Leyte","Manila"):
+        raise ValueError("Select a valid site.")
+    if g.user["role"]=="qc":
+        allowed={int(p["id"]) for p in get_accessible_projects(g.user)}
+        if audience=="ALL" or (project_id and project_id not in allowed):
+            raise ValueError("QC can only post to assigned projects.")
+    return {"title":title,"body":body,"priority":priority,"audience":audience,
+            "project_id":project_id if audience!="ALL" else None,"site":site,
+            "biller_username":biller_username if audience=="BILLER" else None,
+            "expires_at":expires_at}
+
+
+@app.route("/announcements",methods=["GET","POST"])
+@staff_required
+def announcements():
+    if request.method=="POST":
+        try:
+            values=_announcement_values()
+            with engine.begin() as conn:
+                ensure_notification_tables(conn)
+                conn.execute(text("""INSERT INTO announcements
+                  (title,body,priority,audience,project_id,site,biller_username,expires_at,created_by)
+                  VALUES(:title,:body,:priority,:audience,:project_id,:site,:biller_username,:expires_at,:created_by)"""),
+                  {**values,"created_by":g.user["id"]})
+            flash("Announcement posted successfully.","success")
+            return redirect(url_for("announcements"))
+        except ValueError as exc:
+            flash(str(exc),"error")
+    with engine.begin() as conn:
+        ensure_notification_tables(conn)
+        rows=conn.execute(text("""SELECT a.*,p.name project_name,u.full_name author_name
+          FROM announcements a LEFT JOIN projects p ON p.id=a.project_id
+          LEFT JOIN app_users u ON u.id=a.created_by
+          WHERE (:admin OR a.created_by=:uid OR a.project_id IN
+            (SELECT project_id FROM user_project_assignments WHERE user_id=:uid))
+          ORDER BY a.is_archived,a.created_at DESC LIMIT 300"""),
+          {"admin":g.user["role"]=="admin","uid":g.user["id"]}).mappings().all()
+    return render_template("announcements.html",announcements=rows,projects=get_accessible_projects(g.user),db_status="Connected")
+
+
+@app.route("/announcements/<int:announcement_id>/edit",methods=["GET","POST"])
+@staff_required
+def edit_announcement(announcement_id):
+    with engine.begin() as conn:
+        ensure_notification_tables(conn)
+        item=conn.execute(text("""SELECT * FROM announcements WHERE id=:id AND
+          (:admin OR created_by=:uid OR project_id IN (SELECT project_id FROM user_project_assignments WHERE user_id=:uid))"""),
+          {"id":announcement_id,"admin":g.user["role"]=="admin","uid":g.user["id"]}).mappings().first()
+    if not item: abort(404)
+    if request.method=="POST":
+        try:
+            values=_announcement_values()
+            with engine.begin() as conn:
+                conn.execute(text("""UPDATE announcements SET title=:title,body=:body,priority=:priority,
+                  audience=:audience,project_id=:project_id,site=:site,biller_username=:biller_username,
+                  expires_at=:expires_at,updated_at=NOW() WHERE id=:id"""),{**values,"id":announcement_id})
+            flash("Announcement updated.","success")
+            return redirect(url_for("announcements"))
+        except ValueError as exc:
+            flash(str(exc),"error")
+    return render_template("announcement_form.html",item=item,projects=get_accessible_projects(g.user),db_status="Connected")
+
+
+@app.post("/announcements/<int:announcement_id>/archive")
+@staff_required
+def archive_announcement(announcement_id):
+    with engine.begin() as conn:
+        ensure_notification_tables(conn)
+        result=conn.execute(text("""UPDATE announcements SET is_archived=TRUE,updated_at=NOW()
+          WHERE id=:id AND (:admin OR created_by=:uid OR project_id IN
+            (SELECT project_id FROM user_project_assignments WHERE user_id=:uid))"""),
+          {"id":announcement_id,"admin":g.user["role"]=="admin","uid":g.user["id"]})
+        if not result.rowcount: abort(404)
+    flash("Announcement archived. Read history is preserved.","success")
+    return redirect(url_for("announcements"))
+
+
+@app.get("/notifications")
+def my_notifications():
+    if g.user["role"]!="biller": abort(403)
+    with engine.begin() as conn:
+        ensure_notification_tables(conn)
+        rows=conn.execute(text("""SELECT a.*,p.name project_name,u.full_name author_name,
+          (r.read_at IS NOT NULL) is_read FROM announcements a
+          LEFT JOIN projects p ON p.id=a.project_id LEFT JOIN app_users u ON u.id=a.created_by
+          LEFT JOIN announcement_reads r ON r.announcement_id=a.id AND r.user_id=:uid
+          WHERE """ + _announcement_visible_sql() + """ ORDER BY a.created_at DESC"""),
+          {"uid":g.user["id"],"username":g.user["biller_username"],"site":g.user["assigned_site"]}).mappings().all()
+    return render_template("my_notifications.html",notifications=rows,db_status="Connected")
+
+
+@app.post("/notifications/<int:announcement_id>/read")
+def mark_notification_read(announcement_id):
+    if g.user["role"]!="biller": abort(403)
+    with engine.begin() as conn:
+        ensure_notification_tables(conn)
+        visible=conn.execute(text("SELECT a.id FROM announcements a WHERE a.id=:id AND " + _announcement_visible_sql()),
+          {"id":announcement_id,"uid":g.user["id"],"username":g.user["biller_username"],"site":g.user["assigned_site"]}).scalar_one_or_none()
+        if not visible: abort(404)
+        conn.execute(text("""INSERT INTO announcement_reads(announcement_id,user_id) VALUES(:aid,:uid)
+          ON CONFLICT(announcement_id,user_id) DO NOTHING"""),{"aid":announcement_id,"uid":g.user["id"]})
+    return redirect(url_for("my_notifications"))
