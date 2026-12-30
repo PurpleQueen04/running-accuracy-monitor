@@ -259,3 +259,15 @@ footer{padding:25px;color:#95a2b3;font-size:10px}
 .project-list-name strong{font-size:13px;color:#263b52}
 .project-list-name span{font-size:10px;color:#8996a5}
 @media(max-width:560px){.project-add-controls{align-items:stretch;flex-direction:column}.project-add-controls .primary-button{width:100%}}
+
+/* Allow the full navigation menu to scroll independently when it exceeds the viewport. */
+.sidebar{
+  overflow-y:auto;
+  overflow-x:hidden;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+  scrollbar-color:#526b89 transparent;
+}
+.sidebar::-webkit-scrollbar{width:6px}
+.sidebar::-webkit-scrollbar-thumb{background:#526b89;border-radius:8px}
+.sidebar::-webkit-scrollbar-track{background:transparent}
