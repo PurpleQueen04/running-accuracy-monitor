@@ -2468,10 +2468,10 @@ def announcements():
 def admin_announcement_history():
     with engine.begin() as conn:
         ensure_notification_tables(conn)
-        rows=conn.execute(text("""SELECT a.*,p.name project_name,u.full_name author_name
+        rows=conn.execute(text("""SELECT a.*,p.name project_name,u.full_name author_name,u.role author_role
           FROM announcements a LEFT JOIN projects p ON p.id=a.project_id
           LEFT JOIN app_users u ON u.id=a.created_by
-          WHERE u.role='admin'
+          WHERE u.role IN ('admin','qc')
           ORDER BY a.is_archived,a.created_at DESC LIMIT 500""")).mappings().all()
     return render_template("admin_announcement_history.html",announcements=rows,db_status="Connected")
 
