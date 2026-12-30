@@ -2335,6 +2335,13 @@ def ensure_notification_tables(conn):
     conn.execute(text("CREATE INDEX IF NOT EXISTS idx_announcements_active ON announcements(is_archived,expires_at,created_at DESC)"))
 
 
+def _qc_announcement_visible_sql():
+    return """
+      a.is_archived=FALSE AND (a.expires_at IS NULL OR a.expires_at >= CURRENT_DATE)
+      AND EXISTS (SELECT 1 FROM app_users author WHERE author.id=a.created_by AND author.role='qc')
+    """
+
+
 def _announcement_visible_sql():
     return """
       a.is_archived=FALSE AND (a.expires_at IS NULL OR a.expires_at >= CURRENT_DATE)
@@ -2354,17 +2361,21 @@ def _announcement_visible_sql():
 def notification_context():
     user=getattr(g,"user",None)
     unread_notifications=0
-    if user and user["role"]=="biller" and engine:
+    if user and user["role"] in ("biller","qc") and engine:
         try:
             with engine.begin() as conn:
                 ensure_auth_tables(conn)
                 ensure_notification_tables(conn)
+                visibility=_announcement_visible_sql() if user["role"]=="biller" else _qc_announcement_visible_sql()
+                params={"uid":user["id"]}
+                if user["role"]=="biller":
+                    params.update({"username":user["biller_username"],"site":user["assigned_site"]})
                 unread_notifications=conn.execute(text("""
                     SELECT COUNT(*) FROM announcements a
-                    WHERE """ + _announcement_visible_sql() + """
+                    WHERE """ + visibility + """
                     AND NOT EXISTS (SELECT 1 FROM announcement_reads r
                                     WHERE r.announcement_id=a.id AND r.user_id=:uid)
-                """),{"uid":user["id"],"username":user["biller_username"],"site":user["assigned_site"]}).scalar_one()
+                """),params).scalar_one()
         except SQLAlchemyError:
             unread_notifications=0
     return {"unread_notifications":unread_notifications}
