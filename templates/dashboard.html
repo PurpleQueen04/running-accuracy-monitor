@@ -10,7 +10,7 @@
   <form class="filters" method="get">
     <label>PROJECT
       <select name="project_id" onchange="this.form.submit()">
-        <option value="">All Projects</option>
+        {% if current_account.role == "admin" %}<option value="">All Projects</option>{% endif %}
         {% for p in projects %}<option value="{{ p.id }}" {% if project_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
       </select>
     </label>
