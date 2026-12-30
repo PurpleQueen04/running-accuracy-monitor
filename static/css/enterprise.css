@@ -243,3 +243,19 @@ footer{padding:25px;color:#95a2b3;font-size:10px}
 .top-right .avatar{width:40px;height:40px;flex:0 0 40px;padding:0;overflow:hidden;border-radius:50%;background:#e8f8f5;border:2px solid #d5eee8;display:grid;place-items:center;box-shadow:0 2px 7px rgba(23,53,79,.08)}
 .top-right .avatar img{display:block;width:100%;height:100%;object-fit:cover;border-radius:50%}
 @media(max-width:760px){.top-right .avatar{width:36px;height:36px;flex-basis:36px}}
+
+/* Project management */
+.project-management-panel{margin-bottom:20px}
+.project-add-form{padding:4px 22px 22px}
+.project-add-form>label{display:block;font-size:10px;font-weight:750;letter-spacing:1px;color:#52647a;margin-bottom:9px}
+.project-add-controls{display:flex;gap:10px;align-items:center;max-width:680px}
+.project-add-controls input{height:43px;flex:1;min-width:0;border:1px solid #dfe6ed;border-radius:8px;padding:0 13px;font:500 13px Inter,Arial,sans-serif;color:#203650;background:#fff}
+.project-add-controls input:focus{outline:none;border-color:#43c59e;box-shadow:0 0 0 3px rgba(67,197,158,.14)}
+.project-add-controls .primary-button{height:43px;white-space:nowrap}
+.project-list{padding:0 22px 8px}
+.project-list-row{display:flex;align-items:center;gap:13px;padding:13px 0;border-top:1px solid #edf1f5}
+.project-list-icon{width:36px;height:36px;display:grid;place-items:center;border-radius:9px;background:#e8f8f3;color:#159b78;font-size:17px}
+.project-list-name{display:flex;flex-direction:column;gap:3px;flex:1;min-width:0}
+.project-list-name strong{font-size:13px;color:#263b52}
+.project-list-name span{font-size:10px;color:#8996a5}
+@media(max-width:560px){.project-add-controls{align-items:stretch;flex-direction:column}.project-add-controls .primary-button{width:100%}}
