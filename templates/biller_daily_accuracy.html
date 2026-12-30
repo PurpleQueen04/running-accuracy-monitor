@@ -7,10 +7,13 @@
     <h1>Daily Accuracy</h1>
     <p>Your imported daily Internal and External accuracy results.</p>
   </div>
-  <form class="filters" method="get">
-    <label>MONTH
-      <input type="month" name="month" value="{{ month }}" onchange="this.form.submit()">
-    </label>
+  <form class="daily-month-filter" method="get">
+    <label for="daily-month">SELECT MONTH</label>
+    <div class="daily-month-control">
+      <span class="daily-month-icon" aria-hidden="true">▦</span>
+      <input id="daily-month" type="month" name="month" value="{{ month }}" onchange="this.form.submit()" aria-label="Select month">
+      <span class="daily-month-hint">Choose a month to view your daily results</span>
+    </div>
   </form>
 </section>
 
@@ -83,6 +86,15 @@
 
 <div class="notice"><strong>Accuracy source:</strong> Values are displayed exactly as imported from your assigned project, fixed site, and exact USERNAME. Internal target is 97%; External WC and WOC target is 95%. This page does not recalculate accuracy and does not change your existing Dashboard, imports, or reports.</div>
 <style>
+.daily-month-filter{display:flex;flex-direction:column;gap:7px;min-width:245px;padding:12px 14px;background:#fff;border:1px solid #e6ebf1;border-radius:14px;box-shadow:0 5px 18px rgba(25,42,70,.06)}
+.daily-month-filter>label{font-size:10px;font-weight:800;letter-spacing:.11em;color:#718096}
+.daily-month-control{display:grid;grid-template-columns:34px minmax(0,1fr);align-items:center;column-gap:8px}
+.daily-month-icon{width:34px;height:34px;display:grid;place-items:center;border-radius:10px;background:#eaf7f1;color:#23845f;font-size:18px}
+.daily-month-control input[type="month"]{width:100%;min-width:0;border:1px solid #dce4ec;border-radius:9px;background:#f9fbfc;color:#243244;padding:9px 10px;font:600 14px inherit;min-height:40px;outline:none;transition:border-color .18s,box-shadow .18s,background .18s}
+.daily-month-control input[type="month"]:hover{border-color:#a9cdbd;background:#fff}
+.daily-month-control input[type="month"]:focus{border-color:#43a982;background:#fff;box-shadow:0 0 0 3px rgba(67,169,130,.15)}
+.daily-month-hint{grid-column:2;color:#8793a2;font-size:10px;line-height:1.35;margin-top:2px}
+@media(max-width:700px){.daily-month-filter{width:100%;min-width:0}.page-heading{gap:14px;align-items:stretch}.daily-month-control{max-width:100%}}
 .assignment-chips{display:flex;gap:12px;flex-wrap:wrap;padding:0 2px 8px}
 .assignment-chip{background:#f6f8fb;border:1px solid #e5eaf0;border-radius:10px;padding:10px 14px;min-width:150px;display:flex;flex-direction:column;gap:4px}
 .assignment-chip span{font-size:10px;font-weight:700;letter-spacing:.08em;color:#7b8794}
