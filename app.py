@@ -1408,7 +1408,18 @@ def parse_number(value, label, non_numeric_as_blank=False):
         raise ValueError(f"{label} must be numeric")
     if number < 0:
         raise ValueError(f"{label} cannot be negative")
-    return number
+    # Source zeroes represent blank/unreported values in imported workbooks.
+    return None if number == 0 else number
+
+
+def is_zero_import_value(value):
+    """True for numeric zero values (including numeric strings and 0%)."""
+    if value is None or isinstance(value, bool):
+        return False
+    try:
+        return float(str(value).replace(",", "").replace("%", "").strip()) == 0
+    except (TypeError, ValueError):
+        return False
 
 
 def read_ods_stream(raw):
@@ -1562,7 +1573,7 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
                 if not key or key in excluded or idx>=len(row):
                     continue
                 v=row[idx]
-                if v is None or str(v).strip()=="":
+                if v is None or str(v).strip()=="" or is_zero_import_value(v):
                     continue
                 if isinstance(v,(datetime,date)):
                     v=v.isoformat()
