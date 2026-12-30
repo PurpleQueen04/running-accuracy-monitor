@@ -123,9 +123,9 @@ def enforce_login():
             exists = conn.execute(text("SELECT EXISTS(SELECT 1 FROM app_users)")).scalar_one()
         return redirect(url_for("login" if exists else "setup", next=request.path))
     g.user = user
-    if user["role"] == "biller" and request.endpoint not in ("dashboard", "my_error_records", "my_daily_accuracy", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
+    if user["role"] == "biller" and request.endpoint not in ("dashboard", "my_error_records", "my_daily_accuracy", "my_speed", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
         return redirect(url_for("my_error_records"))
-    if user["role"] == "supervisor" and request.endpoint not in ("dashboard", "running_accuracy", "accuracy_trends", "upload_speed", "supervisor_daily_accuracy", "below_target_billers", "announcements", "edit_announcement", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
+    if user["role"] == "supervisor" and request.endpoint not in ("dashboard", "running_accuracy", "accuracy_trends", "upload_speed", "confirm_speed_upload", "download_speed_template", "supervisor_daily_accuracy", "below_target_billers", "announcements", "edit_announcement", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
         return redirect(url_for("dashboard"))
 
 
@@ -2318,6 +2318,36 @@ def accuracy_per_field():
         db_status=db_status,
     )
 
+# Speed records are stored separately from Accuracy imports and history.
+# This additive table never modifies existing accuracy data.
+def ensure_speed_table(conn):
+    ensure_auth_tables(conn)
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS biller_speed_records (
+            id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT NOT NULL REFERENCES projects(id),
+            user_id BIGINT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+            biller_username VARCHAR(120) NOT NULL,
+            site VARCHAR(20),
+            work_date DATE NOT NULL,
+            week_start DATE NOT NULL,
+            bills_processed NUMERIC(14,2) NOT NULL,
+            manhours NUMERIC(10,2) NOT NULL,
+            ot_hours NUMERIC(10,2) NOT NULL DEFAULT 0,
+            speed NUMERIC(12,4) NOT NULL,
+            target_speed NUMERIC(12,4) NOT NULL,
+            source_file VARCHAR(255) NOT NULL,
+            imported_by BIGINT REFERENCES app_users(id),
+            imported_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            CONSTRAINT uq_biller_speed_project_user_date UNIQUE (project_id, user_id, work_date)
+        )
+    """))
+    conn.execute(text("""
+        CREATE INDEX IF NOT EXISTS idx_biller_speed_project_week
+        ON biller_speed_records(project_id, week_start, site)
+    """))
+
+
 # Daily source imports are stored independently for INTERNAL and EXTERNAL.
 # This additive table does not alter or delete existing monthly/history tables.
 def ensure_daily_table(conn):
@@ -2473,6 +2503,101 @@ def parse_work_date(value):
         except ValueError:
             continue
     raise ValueError(f"Unrecognized DATE: {raw}")
+
+
+def parse_speed_workbook(file_storage):
+    filename = (file_storage.filename or "").lower()
+    raw = file_storage.read()
+    if filename.endswith(".xlsx"):
+        from openpyxl import load_workbook
+        wb = load_workbook(BytesIO(raw), read_only=True, data_only=True)
+        tables = [(ws.title, list(ws.iter_rows(values_only=True))) for ws in wb.worksheets]
+        wb.close()
+    elif filename.endswith(".ods"):
+        tables = read_ods_stream(raw)
+    else:
+        raise ValueError("Only .xlsx and .ods files are supported.")
+    required = {
+        "date": {"date"},
+        "user": {"user", "username"},
+        "bills_processed": {"billsprocessed"},
+        "manhours": {"manhours", "manhour"},
+        "ot_hours": {"othrs", "othours", "overtimehours"},
+        "target_speed": {"targetspeed"},
+    }
+    best = None
+    for sheet_name, table_rows in tables:
+        for row_index, candidate in enumerate(table_rows[:30]):
+            found = {normalized_header(value) for value in (candidate or [])}
+            score = sum(bool(aliases & found) for aliases in required.values())
+            if best is None or score > best["score"]:
+                best = {"score": score, "rows": table_rows, "header_index": row_index}
+            if score == len(required):
+                break
+    if not best or best["score"] != len(required):
+        missing = [label.upper().replace("_", " ") for label, aliases in required.items()
+                   if not any(aliases & {normalized_header(v) for v in (best["rows"][best["header_index"]] or [])})] if best else list(required)
+        raise ValueError("Speed workbook is missing required column(s): " + ", ".join(missing))
+    headers = best["rows"][best["header_index"]]
+    positions = {}
+    for index, heading in enumerate(headers):
+        key = normalized_header(heading)
+        if key and key not in positions:
+            positions[key] = index
+    def find(aliases):
+        return next((positions[key] for key in aliases if key in positions), None)
+    indexes = {name: find(aliases) for name, aliases in required.items()}
+    def at(row, index):
+        return row[index] if index is not None and index < len(row) else None
+    def numeric(value, label):
+        if value is None or str(value).strip() == "":
+            raise ValueError(f"{label} is required")
+        try:
+            number = float(str(value).replace(",", "").strip())
+        except (TypeError, ValueError):
+            raise ValueError(f"{label} must be numeric")
+        if number < 0:
+            raise ValueError(f"{label} cannot be negative")
+        return number
+    parsed, errors, seen = [], [], set()
+    for row_no, row in enumerate(best["rows"][best["header_index"] + 1:], start=best["header_index"] + 2):
+        if not row or all(v is None or str(v).strip() == "" for v in row):
+            continue
+        try:
+            user = str(at(row, indexes["user"]) or "").strip()
+            if not user:
+                raise ValueError("USER is required")
+            work_date = date.fromisoformat(parse_work_date(at(row, indexes["date"])))
+            bills = numeric(at(row, indexes["bills_processed"]), "BILLS PROCESSED")
+            manhours = numeric(at(row, indexes["manhours"]), "MANHOURS")
+            ot_hours = numeric(at(row, indexes["ot_hours"]), "OT HRS")
+            target = numeric(at(row, indexes["target_speed"]), "TARGET SPEED")
+            total_hours = manhours + ot_hours
+            if total_hours <= 0:
+                raise ValueError("MANHOURS + OT HRS must be greater than zero")
+            if target <= 0:
+                raise ValueError("TARGET SPEED must be greater than zero")
+            week_start = work_date - timedelta(days=work_date.weekday())
+            unique = (work_date.isoformat(), user.casefold())
+            if unique in seen:
+                raise ValueError(f"Duplicate USER and DATE in workbook: {user}, {work_date.isoformat()}")
+            seen.add(unique)
+            parsed.append({
+                "user": user, "work_date": work_date.isoformat(),
+                "week_start": week_start.isoformat(), "bills_processed": bills,
+                "manhours": manhours, "ot_hours": ot_hours,
+                "speed": bills / total_hours, "target_speed": target,
+                "row_number": row_no,
+            })
+        except (ValueError, TypeError) as exc:
+            errors.append(f"Row {row_no}: {exc}")
+    if errors:
+        raise ValueError(" | ".join(errors[:10]))
+    if not parsed:
+        raise ValueError("No Speed data rows found below the headers")
+    if len(parsed) > 10000:
+        raise ValueError("Maximum 10,000 Speed rows per upload")
+    return parsed
 
 
 def parse_number(value, label, non_numeric_as_blank=False):
