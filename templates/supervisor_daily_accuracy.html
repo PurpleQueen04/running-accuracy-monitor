@@ -28,13 +28,13 @@
 {% if not assigned_projects %}
 <section class="panel"><div class="empty-state"><strong>No project assigned</strong><span>Please ask your Admin to assign a project and site to your account.</span></div></section>
 {% elif not project_views or not (project_views|selectattr('has_data')|list) %}
-<section class="panel"><div class="empty-state"><strong>No project-wide daily accuracy records for {{ month }}</strong><span>Your daily accuracy will appear here after Internal and External workbooks are imported for your assigned project, site, and USERNAME.</span></div></section>
+<section class="panel"><div class="empty-state"><strong>No project-wide daily accuracy records for {{ month }}</strong><span>Your daily accuracy will appear here after Internal and External workbooks are imported for your assigned project.</span></div></section>
 {% endif %}
 
 {% for project in project_views %}
 <section class="panel daily-accuracy-panel">
   <div class="panel-heading">
-    <div><h2>{{ project.name }}</h2><p>{{ site }} · {{ month }} · Exact imported daily accuracy</p></div>
+    <div><h2>{{ project.name }}</h2><p>All billers · All sites · {{ month }}</p></div>
     {% if not project.has_data %}<span class="status-neutral">NO DATA</span>{% elif project.rows|selectattr('below')|list %}<span class="status-warning">BELOW TARGET</span>{% else %}<span class="status-good">ON TARGET</span>{% endif %}
   </div>
 
@@ -81,7 +81,7 @@
           <td class="{% if row.external_wc_below %}accuracy-below{% endif %}">{% if row.external_wc is not none %}{{ '%.2f'|format(row.external_wc) }}%{% else %}—{% endif %}</td>
           <td class="{% if row.external_woc_below %}accuracy-below{% endif %}">{% if row.external_woc is not none %}{{ '%.2f'|format(row.external_woc) }}%{% else %}—{% endif %}</td>
           <td class="{% if row.projected_woc_below %}accuracy-below{% endif %}">{% if row.projected_woc is not none %}{{ '%.2f'|format(row.projected_woc) }}%{% else %}—{% endif %}</td>
-          <td>{% if row.below %}<span class="status-warning">BELOW TARGET</span>{% elif row.internal is not none or row.external_wc is not none or row.external_woc is not none %}<span class="status-good">ON TARGET</span>{% else %}<span class="status-neutral">NO VALUE</span>{% endif %}</td>
+          <td>{% if row.below %}<span class="status-warning">BELOW TARGET</span>{% elif row.internal is not none or row.external_wc is not none or row.external_woc is not none or row.projected_woc is not none %}<span class="status-good">ON TARGET</span>{% else %}<span class="status-neutral">NO VALUE</span>{% endif %}</td>
         </tr>
         {% else %}
         <tr><td colspan="6" class="empty-table">No daily accuracy records for this project and month.</td></tr>
