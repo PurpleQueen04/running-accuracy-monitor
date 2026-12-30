@@ -124,6 +124,15 @@ def enforce_login():
     g.user = user
     if user["role"] == "biller" and request.endpoint not in ("dashboard", "my_error_records", "my_daily_accuracy", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
         return redirect(url_for("my_error_records"))
+    if user["role"] == "supervisor" and request.endpoint not in ("dashboard", "running_accuracy", "accuracy_trends", "upload_speed", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
+        return redirect(url_for("dashboard"))
+
+
+@app.get("/supervisor/upload-speed")
+def upload_speed():
+    if not getattr(g, "user", None) or g.user["role"] != "supervisor":
+        abort(403)
+    return render_template("upload_speed.html", db_status="Connected")
 
 
 @app.context_processor
