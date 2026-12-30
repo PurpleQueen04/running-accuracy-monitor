@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Announcement History · Running Accuracy Monitor{% endblock %}
+{% block content %}
+<section class="page-heading"><div><div class="eyebrow">TEAM COMMUNICATION</div><h1>Announcement History</h1><p>Review announcements posted by Admin, including recipients, attachments, and archive status.</p></div></section>
+<section class="panel">
+{% for item in announcements %}
+<article class="announcement-card">
+  <div class="announcement-meta"><span class="priority-pill {{ item.priority|lower }}">{{ item.priority }}</span><strong>{{ item.title }}</strong>{% if item.is_archived %}<span class="status-neutral">ARCHIVED</span>{% endif %}</div>
+  <p class="announcement-body">{{ item.body }}</p>
+  {% if item.attachment_data %}<a href="{{ url_for('announcement_attachment',announcement_id=item.id) }}" target="_blank" rel="noopener">View attached image</a>{% endif %}
+  <div class="announcement-meta">
+    <span>{{ item.audience }}{% if item.project_name %} · {{ item.project_name }}{% endif %}{% if item.site %} · {{ item.site }}{% endif %}{% if item.biller_username %} · {{ item.biller_username }}{% endif %}</span>
+    <span>Posted by {{ item.author_name or 'Former user' }} · {{ item.created_at.strftime('%b %d, %Y') }}</span>
+    {% if item.expires_at %}<span>Expires {{ item.expires_at.strftime('%b %d, %Y') }}</span>{% endif %}
+  </div>
+  {% if not item.is_archived %}<div style="display:flex;gap:8px;margin-top:12px"><a class="secondary-button" href="{{ url_for('edit_announcement',announcement_id=item.id) }}">Edit</a><form method="post" action="{{ url_for('archive_announcement',announcement_id=item.id) }}"><button class="secondary-button" type="submit">Archive</button></form></div>{% endif %}
+</article>
+{% else %}
+<div class="empty-state"><strong>No announcements yet</strong><span>Admin announcements will appear here after they are posted.</span></div>
+{% endfor %}
+</section>
+{% endblock %}
