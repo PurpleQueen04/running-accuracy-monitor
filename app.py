@@ -1211,6 +1211,7 @@ def dashboard():
                 for metric, value, target in (
                     ("External Accuracy - WC", summary["external_wc"], summary["external_target"]),
                     ("External Accuracy - WOC", summary["external_woc"], summary["external_target"]),
+                    ("External Accuracy - Projected WOC", summary["external_projected_woc"], summary["external_target"]),
                     ("Internal Accuracy", summary["internal"], summary["internal_target"]),
                 ):
                     if value is not None and value < target:
