@@ -122,7 +122,7 @@ def enforce_login():
             exists = conn.execute(text("SELECT EXISTS(SELECT 1 FROM app_users)")).scalar_one()
         return redirect(url_for("login" if exists else "setup", next=request.path))
     g.user = user
-    if user["role"] == "biller" and request.endpoint != "my_error_records":
+    if user["role"] == "biller" and request.endpoint not in ("dashboard", "my_error_records"):
         return redirect(url_for("my_error_records"))
 
 
@@ -785,6 +785,125 @@ def get_monthly_rows(project_id, year, site=None):
 
 @app.get("/")
 def dashboard():
+    if g.user["role"] == "biller":
+        year = request.args.get("year", datetime.now().year, type=int)
+        assigned_projects = get_accessible_projects(g.user)
+        project_dashboards = []
+        month_labels = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        totals = {"billed": 0.0, "audited": 0.0, "errors": 0.0, "disputes": 0.0}
+        if engine:
+            with engine.begin() as conn:
+                ensure_daily_table(conn)
+                for project in assigned_projects:
+                    rows = conn.execute(text("""
+                        SELECT EXTRACT(MONTH FROM work_date)::INTEGER AS report_month,
+                          SUM(billed_processed) FILTER (WHERE source_type='EXTERNAL') AS external_billed,
+                          SUM(billed_processed) FILTER (WHERE source_type='INTERNAL') AS internal_billed,
+                          SUM(audited) FILTER (WHERE source_type='EXTERNAL') AS audited,
+                          SUM(error_count) FILTER (WHERE source_type='EXTERNAL') AS errors,
+                          SUM(accuracy_pct * audited) FILTER (WHERE source_type='INTERNAL') /
+                            NULLIF(SUM(audited) FILTER (WHERE source_type='INTERNAL' AND accuracy_pct IS NOT NULL),0) AS internal_accuracy,
+                          SUM(accuracy_pct * audited) FILTER (WHERE source_type='EXTERNAL') /
+                            NULLIF(SUM(audited) FILTER (WHERE source_type='EXTERNAL' AND accuracy_pct IS NOT NULL),0) AS external_accuracy_wc,
+                          SUM(accuracy_woc_pct * audited) FILTER (WHERE source_type='EXTERNAL') /
+                            NULLIF(SUM(audited) FILTER (WHERE source_type='EXTERNAL' AND accuracy_woc_pct IS NOT NULL),0) AS external_accuracy_woc,
+                          COALESCE(SUM((
+                            SELECT SUM(CASE
+                              WHEN jsonb_typeof(kv.value)='number' THEN (kv.value #>> '{}')::NUMERIC
+                              WHEN jsonb_typeof(kv.value)='string' AND btrim(kv.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?$'
+                                THEN btrim(kv.value #>> '{}')::NUMERIC
+                              ELSE 0 END)
+                            FROM jsonb_each(d.source_details) kv
+                            WHERE regexp_replace(lower(kv.key),'[^a-z0-9]','','g')='disputewoc'
+                          )) FILTER (WHERE source_type='EXTERNAL'),0) AS disputes
+                        FROM daily_biller_accuracy d
+                        WHERE project_id=:project_id
+                          AND site=:site
+                          AND lower(btrim(biller_name))=lower(btrim(:biller_username))
+                          AND EXTRACT(YEAR FROM work_date)=:year
+                        GROUP BY EXTRACT(MONTH FROM work_date)
+                        ORDER BY report_month
+                    """), {
+                        "project_id": project["id"], "site": g.user["assigned_site"],
+                        "biller_username": g.user["biller_username"], "year": year
+                    }).mappings().all()
+                    by_month = {int(r["report_month"]): dict(r) for r in rows}
+                    # ACT External workbooks are project-wide (no biller USER column).
+                    # Share those External accuracy values with ACT billers without
+                    # attributing project-wide volume or errors to an individual.
+                    if project["name"].strip().upper() == "ACT":
+                        project_external = conn.execute(text("""
+                            SELECT EXTRACT(MONTH FROM work_date)::INTEGER AS report_month,
+                              SUM(accuracy_pct * audited) / NULLIF(SUM(audited) FILTER (WHERE accuracy_pct IS NOT NULL),0) AS external_accuracy_wc,
+                              SUM(accuracy_woc_pct * audited) / NULLIF(SUM(audited) FILTER (WHERE accuracy_woc_pct IS NOT NULL),0) AS external_accuracy_woc
+                            FROM daily_project_accuracy
+                            WHERE project_id=:project_id AND site=:site AND source_type='EXTERNAL'
+                              AND EXTRACT(YEAR FROM work_date)=:year
+                            GROUP BY EXTRACT(MONTH FROM work_date)
+                        """), {"project_id":project["id"],"site":g.user["assigned_site"],"year":year}).mappings().all()
+                        for project_row in project_external:
+                            target = by_month.setdefault(int(project_row["report_month"]), {"report_month":int(project_row["report_month"])})
+                            if target.get("external_accuracy_wc") is None:
+                                target["external_accuracy_wc"] = project_row["external_accuracy_wc"]
+                            if target.get("external_accuracy_woc") is None:
+                                target["external_accuracy_woc"] = project_row["external_accuracy_woc"]
+                    monthly = []
+                    for month in range(1, 13):
+                        r = by_month.get(month, {})
+                        billed = r.get("external_billed")
+                        if billed is None:
+                            billed = r.get("internal_billed")
+                        monthly.append({
+                            "month": month_labels[month-1],
+                            "billed": float(billed) if billed is not None else None,
+                            "audited": float(r["audited"]) if r.get("audited") is not None else None,
+                            "errors": float(r["errors"]) if r.get("errors") is not None else None,
+                            "disputes": float(r["disputes"]) if r.get("disputes") is not None else None,
+                            "internal": float(r["internal_accuracy"]) if r.get("internal_accuracy") is not None else None,
+                            "external_wc": float(r["external_accuracy_wc"]) if r.get("external_accuracy_wc") is not None else None,
+                            "external_woc": float(r["external_accuracy_woc"]) if r.get("external_accuracy_woc") is not None else None,
+                        })
+                    def total(key):
+                        return sum(r[key] or 0 for r in monthly)
+                    project_totals = {"billed":total("billed"),"audited":total("audited"),
+                                      "errors":total("errors"),"disputes":total("disputes")}
+                    for key in totals:
+                        totals[key] += project_totals[key]
+                    def latest(key):
+                        available = [r[key] for r in monthly if r[key] is not None]
+                        return available[-1] if available else None
+                    latest_internal, latest_wc, latest_woc = latest("internal"), latest("external_wc"), latest("external_woc")
+                    below = []
+                    if latest_internal is not None and latest_internal < 97:
+                        below.append({"label":"Internal Accuracy","value":latest_internal,"target":97})
+                    if latest_wc is not None and latest_wc < 95:
+                        below.append({"label":"External Accuracy · WC","value":latest_wc,"target":95})
+                    if latest_woc is not None and latest_woc < 95:
+                        below.append({"label":"External Accuracy · WOC","value":latest_woc,"target":95})
+                    series_defs = [("Internal Accuracy","internal","#2f9b72"),
+                                   ("External Accuracy · WC","external_wc","#4568e8"),
+                                   ("External Accuracy · WOC","external_woc","#8064d9")]
+                    trend_series = []
+                    for label, key, color in series_defs:
+                        points = []
+                        for idx, row in enumerate(monthly):
+                            value = row[key]
+                            if value is not None:
+                                x = 48 + idx * 58
+                                y = 204 - ((max(80, min(100, value))-80)*7.2)
+                                points.append(f"{x:.1f},{y:.1f}")
+                        if points:
+                            trend_series.append({"label":label,"color":color,"points":" ".join(points)})
+                    project_dashboards.append({
+                        "name":project["name"],"monthly":monthly,"totals":project_totals,
+                        "latest_internal":latest_internal,"latest_wc":latest_wc,"latest_woc":latest_woc,
+                        "below":below,"trend_series":trend_series,"has_data":bool(rows) or bool(by_month)
+                    })
+        return render_template("biller_dashboard.html",year=year,month_labels=month_labels,
+            assigned_projects=assigned_projects,project_dashboards=project_dashboards,
+            totals=totals,site=g.user["assigned_site"],db_status="Connected")
+
     current_year = datetime.now().year
     year = request.args.get("year", current_year, type=int)
     project_id = request.args.get("project_id", type=int)
