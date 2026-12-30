@@ -75,9 +75,39 @@
 </dialog>
 
 <style>
-  .biller-error-table { min-width: 1180px; }
-  .biller-response-preview { min-width: 180px; max-width: 260px; white-space: normal; }
-  .biller-response-button { white-space: nowrap; min-width: 142px; }
+  /* Keep the biller table inside the viewport: no right-side horizontal scrolling. */
+  .account-panel .table-wrap { width: 100%; max-width: 100%; overflow-x: hidden; }
+  .biller-error-table { width: 100%; min-width: 0; table-layout: fixed; border-collapse: collapse; }
+  .biller-error-table th,
+  .biller-error-table td {
+    box-sizing: border-box;
+    padding: 7px 5px;
+    font-size: 11px;
+    line-height: 1.35;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    vertical-align: top;
+  }
+  .biller-error-table th { font-size: 10px; }
+  .biller-error-table th:nth-child(1), .biller-error-table td:nth-child(1) { width: 9%; }
+  .biller-error-table th:nth-child(2), .biller-error-table td:nth-child(2) { width: 8%; }
+  .biller-error-table th:nth-child(3), .biller-error-table td:nth-child(3) { width: 9%; }
+  .biller-error-table th:nth-child(4), .biller-error-table td:nth-child(4) { width: 6%; }
+  .biller-error-table th:nth-child(5), .biller-error-table td:nth-child(5) { width: 7%; }
+  .biller-error-table th:nth-child(6), .biller-error-table td:nth-child(6) { width: 7%; }
+  .biller-error-table th:nth-child(7), .biller-error-table td:nth-child(7) { width: 13%; }
+  .biller-error-table th:nth-child(8), .biller-error-table td:nth-child(8) { width: 8%; }
+  .biller-error-table th:nth-child(9), .biller-error-table td:nth-child(9) { width: 12%; }
+  .biller-error-table th:nth-child(10), .biller-error-table td:nth-child(10) { width: 11%; }
+  .biller-error-table th:nth-child(11), .biller-error-table td:nth-child(11) { width: 10%; }
+  .biller-response-preview { white-space: normal; overflow-wrap: anywhere; }
+  .biller-response-button { display: block; width: 100%; min-width: 0; padding: 6px 4px; font-size: 10px; line-height: 1.25; white-space: normal; }
+  @media (max-width: 1100px) {
+    .biller-error-table th, .biller-error-table td { padding: 5px 3px; font-size: 10px; }
+    .biller-error-table th { font-size: 9px; }
+    .biller-response-button { font-size: 9px; }
+  }
   .biller-response-dialog {
     width: min(560px, calc(100vw - 32px));
     max-width: 560px;
