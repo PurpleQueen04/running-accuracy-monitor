@@ -882,14 +882,22 @@ def my_daily_accuracy():
                         width = 780 / max(1, len(daily_rows) - 1)
                         for label, key, color in series_defs:
                             points = []
+                            point_details = []
                             for idx, row in enumerate(daily_rows):
                                 value = row[key]
                                 if value is not None:
                                     x = 60 + idx * width
-                                    y = 190 - (max(0, min(100, value)) * 1.5)
+                                    y = 250 - ((max(75, min(100, value)) - 75) * 8)
                                     points.append(f"{x:.1f},{y:.1f}")
+                                    point_details.append({
+                                        "x": f"{x:.1f}", "y": f"{y:.1f}",
+                                        "value": f"{value:.2f}", "date_label": row["date"].strftime("%d")
+                                    })
                             if points:
-                                chart_series.append({"label": label, "key": key, "color": color, "points": " ".join(points)})
+                                chart_series.append({
+                                    "label": label, "key": key, "color": color,
+                                    "points": " ".join(points), "point_details": point_details
+                                })
 
                     project_views.append({
                         "name": project["name"], "rows": daily_rows, "latest": latest,
