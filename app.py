@@ -1346,6 +1346,25 @@ def ensure_daily_table(conn):
         ALTER COLUMN audited DROP NOT NULL,
         ALTER COLUMN error_count DROP NOT NULL
     """))
+    # Project-wide ACT External rows are stored separately from individual biller rows.
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS daily_project_accuracy (
+            id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT NOT NULL REFERENCES projects(id),
+            source_type VARCHAR(10) NOT NULL CHECK (source_type IN ('INTERNAL','EXTERNAL')),
+            work_date DATE NOT NULL,
+            site VARCHAR(20) NOT NULL,
+            billed_processed NUMERIC(14,2),
+            audited NUMERIC(14,2),
+            error_count NUMERIC(14,2),
+            accuracy_pct NUMERIC(9,4),
+            accuracy_woc_pct NUMERIC(9,4),
+            source_details JSONB NOT NULL DEFAULT '{}'::jsonb,
+            source_file VARCHAR(255) NOT NULL,
+            imported_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            UNIQUE (project_id, source_type, work_date, site)
+        )
+    """))
     conn.execute(text("""
         CREATE TABLE IF NOT EXISTS daily_import_history (
             id BIGSERIAL PRIMARY KEY,
@@ -1529,6 +1548,7 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
     site_i = find("SITE")
     user_i, name_i = find("USER"), find("NAME")
     biller_i = user_i if user_i is not None else name_i
+    project_wide_act = source_type == "EXTERNAL" and normalized_header(selected_project) == "act"
     if source_type == "INTERNAL":
         accuracy_i = find("ACCURACY")
         required = {"DATE": date_i, "USER or NAME": biller_i, "BILLS PROCESSED": billed_i,
@@ -1537,10 +1557,12 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
     else:
         accuracy_i = find("PER AUDITED ACCURACY")
         accuracy_woc_i = find("PER AUDITED ACCURACY - WOC")
-        required = {"DATE": date_i, "USER or NAME": biller_i, "BILLS PROCESSED": billed_i,
+        required = {"DATE": date_i, "BILLS PROCESSED": billed_i,
                     "AUDITED": audited_i, "ERROR": error_i,
                     "PER AUDITED ACCURACY": accuracy_i,
                     "PER AUDITED ACCURACY - WOC": accuracy_woc_i}
+        if not project_wide_act:
+            required["USER or NAME"] = biller_i
         excluded = EXTERNAL_DETAIL_EXCLUSIONS
     if site_i is None:
         required["SITE"] = None
@@ -1556,8 +1578,8 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
         if not row or all(v is None or str(v).strip()=="" for v in row):
             continue
         try:
-            biller = str(value_at(row,biller_i) or "").strip()
-            if not biller:
+            biller = str(value_at(row,biller_i) or "").strip() if biller_i is not None else ""
+            if not project_wide_act and not biller:
                 continue
             display_name = str(value_at(row,name_i) or "").strip() if name_i is not None else biller
             site_value = str(value_at(row, site_i) or "").strip()
@@ -1565,7 +1587,8 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
                 raise ValueError(f"SITE must be Leyte or Manila (found: {site_value or 'blank'})")
             site_value = "Leyte" if site_value.casefold() == "leyte" else "Manila"
             details={}
-            details["Biller Display Name"] = display_name
+            if display_name:
+                details["Biller Display Name"] = display_name
             details["SITE"] = site_value
             classification_value = str(value_at(row, find("BILLER CLASSIFICATION")) or "").strip() if source_type == "EXTERNAL" else None
             for idx,heading in enumerate(headers):
@@ -1591,7 +1614,7 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
             if accuracy_woc is not None and accuracy_woc>100:
                 raise ValueError("Source Accuracy - WOC cannot exceed 100")
             parsed.append({
-                "biller_name":biller[:120],"display_name":display_name[:120],
+                "biller_name":(biller[:120] if biller else None),"display_name":display_name[:120],
                 "project":selected_project,"site":site_value,"work_date":parse_work_date(value_at(row,date_i)),
                 "billed_processed":parse_number(
                     value_at(row,billed_i),"BILLS PROCESSED",non_numeric_as_blank=True
@@ -1646,9 +1669,10 @@ def daily_upload(source_type):
                     row["project_id"]=project["id"]
                 token=secrets.token_urlsafe(24)
                 PENDING_IMPORTS[token]={"source_type":source_type,"rows":rows,
-                    "filename":upload.filename[:255],"project_id":project["id"],"user_id":g.user["id"]}
+                    "filename":upload.filename[:255],"project_id":project["id"],"project_name":project["name"],"user_id":g.user["id"]}
                 session[f"daily_preview_token_{source_type}"]=token
-                flash(f"Validated {len(rows)} {source_type} biller record(s) for {project['name']}. Review before importing.","success")
+                record_label = "project-wide record(s)" if source_type == "EXTERNAL" and project["name"].strip().upper() == "ACT" else "biller record(s)"
+                flash(f"Validated {len(rows)} {source_type} {record_label} for {project['name']}. Review before importing.","success")
             except Exception as exc:
                 flash(str(exc),"error")
     token=session.get(f"daily_preview_token_{source_type}")
@@ -1675,6 +1699,22 @@ def confirm_daily_upload(source_type):
         with engine.begin() as conn:
             ensure_daily_table(conn)
             for row in rows:
+                if source_type == "EXTERNAL" and row["project"].strip().upper() == "ACT" and not row["biller_name"]:
+                    conn.execute(text("""
+                        INSERT INTO daily_project_accuracy
+                          (project_id,source_type,site,work_date,billed_processed,audited,error_count,
+                           accuracy_pct,accuracy_woc_pct,source_details,source_file)
+                        VALUES (:project_id,:source_type,:site,:work_date,:billed_processed,:audited,
+                           :error_count,:accuracy_pct,:accuracy_woc_pct,CAST(:source_details AS JSONB),:source_file)
+                        ON CONFLICT (project_id,source_type,work_date,site)
+                        DO UPDATE SET billed_processed=EXCLUDED.billed_processed,
+                          audited=EXCLUDED.audited,error_count=EXCLUDED.error_count,
+                          accuracy_pct=EXCLUDED.accuracy_pct,accuracy_woc_pct=EXCLUDED.accuracy_woc_pct,
+                          source_details=EXCLUDED.source_details,source_file=EXCLUDED.source_file,imported_at=NOW()
+                    """),{**row,"source_type":source_type,
+                        "source_details":json.dumps(row["source_details"],ensure_ascii=False),
+                        "source_file":filename})
+                    continue
                 conn.execute(text("""
                     INSERT INTO daily_biller_accuracy
                       (project_id,source_type,site,work_date,biller_name,billed_processed,
@@ -1701,7 +1741,8 @@ def confirm_daily_upload(source_type):
                   "rows_read":len(rows),"rows_imported":len(rows)})
         PENDING_IMPORTS.pop(token,None)
         session.pop(f"daily_preview_token_{source_type}",None)
-        flash(f"Successfully imported {len(rows)} {source_type} biller record(s). Other billers, dates, and existing history were preserved.","success")
+        record_label = "project-wide" if source_type == "EXTERNAL" and pending.get("project_name","").upper() == "ACT" else "biller"
+        flash(f"Successfully imported {len(rows)} {source_type} {record_label} record(s). Other billers, dates, and existing history were preserved.","success")
     except SQLAlchemyError:
         flash("Import failed. No partial changes were committed. Existing records were not deleted.","error")
     return redirect(url_for("daily_upload",source_type=source_type))
