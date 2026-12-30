@@ -400,8 +400,8 @@ def error_records_upload():
             for sheet_name, sheet_rows in sheets:
                 for row_index, row in enumerate(sheet_rows[:30]):
                     headers = [normalized_header(v) for v in (row or [])]
-                    has_user = any(v in headers for v in ("USERNAME", "USER", "USER NAME"))
-                    has_pro = any(v in headers for v in ("PRO", "PRO NUMBER", "PRO#"))
+                    has_user = any(v in headers for v in ("USERNAME", "USER"))
+                    has_pro = any(v in headers for v in ("PRO", "PRONUMBER", "PRO"))
                     if has_user and has_pro:
                         selected = (headers, sheet_rows[row_index + 1:])
                         break
@@ -411,7 +411,7 @@ def error_records_upload():
                 raise ValueError("ERROR workbook must contain USERNAME and PRO/PRO NUMBER columns.")
             headers, data_rows = selected
             positions = {h:i for i,h in enumerate(headers) if h}
-            aliases = {"username":("USERNAME","USER","USER NAME"),"pro":("PRO","PRO NUMBER","PRO#"),"billed_date":("BILLED DATE","DATE"),"source":("SOURCE","ORIGIN"),"audit_type":("AUDIT TYPE","TYPE"),"biller_name":("BILLER NAME","BILLER","NAME"),"id_number":("ID NUMBER","ID","EMPLOYEE ID"),"auditor":("AUDITOR","AUDIT BY"),"zb_field":("ZB FIELD","FIELD"),"error_details":("ERROR DETAILS","ERROR","DETAILS")}
+            aliases = {"username":("USERNAME","USER"),"pro":("PRO","PRONUMBER"),"billed_date":("BILLEDDATE","DATE"),"source":("SOURCE","ORIGIN"),"audit_type":("AUDITTYPE","TYPE"),"biller_name":("BILLERNAME","BILLER","NAME"),"id_number":("IDNUMBER","ID","EMPLOYEEID"),"auditor":("AUDITOR","AUDITBY"),"zb_field":("ZBFIELD","FIELD"),"error_details":("ERRORDETAILS","ERROR","DETAILS")}
             indices = {k:next((positions[a] for a in names if a in positions),None) for k,names in aliases.items()}
             def cell(row, key):
                 i = indices[key]
