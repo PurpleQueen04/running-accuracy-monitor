@@ -1,6 +1,17 @@
 {% extends "base.html" %}
 {% block title %}My Notifications · Running Accuracy Monitor{% endblock %}
 {% block content %}
-<section class="page-heading"><div><div class="eyebrow">MY WORKSPACE</div><h1>Additional Instructions</h1><p>Instructions sent to your assigned project and site.</p></div><span class="subtle-tag">{{ notifications|selectattr('is_read','equalto',false)|list|length }} UNREAD</span></section>
-{% for item in notifications %}<article class="announcement-card {% if not item.is_read %}unread{% endif %}"><div class="announcement-meta"><span class="priority-pill {{ item.priority|lower }}">{{ item.priority }}</span>{% if not item.is_read %}<span class="status-good">NEW</span>{% else %}<span class="status-neutral">READ</span>{% endif %}</div><h2 style="font-size:17px;margin:10px 0 4px">{{ item.title }}</h2><p class="announcement-body">{{ item.body }}</p><div class="announcement-meta"><span>{% if item.project_name %}{{ item.project_name }}{% else %}All Billers{% endif %}{% if item.site %} · {{ item.site }}{% endif %}</span><span>Posted by {{ item.author_name or 'Admin/QC' }} · {{ item.created_at.strftime('%b %d, %Y') }}</span>{% if item.expires_at %}<span>Expires {{ item.expires_at.strftime('%b %d, %Y') }}</span>{% endif %}</div>{% if not item.is_read %}<form method="post" action="{{ url_for('mark_notification_read',announcement_id=item.id) }}" style="margin-top:12px"><button class="primary-button" type="submit">Mark as Read</button></form>{% endif %}</article>{% else %}<section class="panel"><div class="empty-state"><strong>No additional instructions</strong><span>New announcements from Admin or QC will appear here.</span></div></section>{% endfor %}
+<section class="page-heading"><div><div class="eyebrow">MY WORKSPACE</div><h1>Inbox</h1><p>Open a subject to read the full instructions and view any attached image.</p></div><span class="subtle-tag">{{ notifications|selectattr('is_read','equalto',false)|list|length }} UNREAD</span></section>
+<section class="panel" style="padding:0;overflow:hidden">
+{% for item in notifications %}
+<a href="{{ url_for('notification_detail',announcement_id=item.id) }}" class="mail-row {% if not item.is_read %}mail-unread{% endif %}">
+  <span class="mail-icon">{% if item.is_read %}✉{% else %}✉️{% endif %}</span>
+  <span class="mail-main"><strong>{{ item.title }}</strong><span>{{ item.author_name or 'Admin/QC' }} · {{ item.created_at.strftime('%b %d, %Y') }}</span></span>
+  <span class="mail-tags"><span class="priority-pill {{ item.priority|lower }}">{{ item.priority }}</span>{% if item.attachment_data %}<span class="attachment-mark" title="Image attached">▧</span>{% endif %}<span class="mail-status">{% if item.is_read %}Read{% else %}Unread{% endif %}</span></span>
+</a>
+{% else %}<div class="empty-state"><strong>Your inbox is empty</strong><span>New announcements from Admin or QC will appear here.</span></div>{% endfor %}
+</section>
+<style>
+.mail-row{display:flex;align-items:center;gap:14px;padding:15px 18px;border-bottom:1px solid #edf0f4;text-decoration:none;color:#253244;background:#fff}.mail-row:last-child{border-bottom:0}.mail-row:hover{background:#f8fafc}.mail-unread{background:#f5fbf8}.mail-icon{font-size:19px;color:#64748b}.mail-main{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}.mail-main strong{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mail-main span{font-size:11px;color:#788597}.mail-tags{display:flex;align-items:center;gap:9px}.mail-status{font-size:11px;color:#64748b;min-width:42px;text-align:right}.attachment-mark{color:#64748b}@media(max-width:600px){.mail-row{gap:8px;padding:13px 10px}.mail-tags{gap:5px}.mail-status{display:none}.mail-main strong{max-width:190px}}
+</style>
 {% endblock %}
