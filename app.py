@@ -607,7 +607,7 @@ def dashboard():
                         tooltip = [f"{month_labels[month_num-1]}"]
                         tooltip.extend(f"{name}: {float(v):.2f}%" if v is not None else f"{name}: No data"
                                        for name, v in tooltip_values)
-                        markers.append({"x": f"{x:.1f}", "y": f"{y:.1f}", "title": " | ".join(tooltip)})
+                        markers.append({"x": f"{x:.1f}", "y": f"{y:.1f}", "value": f"{value:.2f}", "title": " | ".join(tooltip)})
                     if points:
                         trend_series.append({"label": label, "color": color, "points": " ".join(points), "markers": markers})
             else:
@@ -629,7 +629,7 @@ def dashboard():
                         tooltip = [f"{month_labels[month_num-1]}"]
                         tooltip.extend(f"{name}: {float(v):.2f}%" if v is not None else f"{name}: No data"
                                        for name, v in tooltip_values)
-                        markers.append({"x": f"{x:.1f}", "y": f"{y:.1f}", "title": " | ".join(tooltip)})
+                        markers.append({"x": f"{x:.1f}", "y": f"{y:.1f}", "value": f"{value:.2f}", "title": " | ".join(tooltip)})
                     if points:
                         trend_series.append({
                             "label": project["name"], "color": palette[index % len(palette)],
