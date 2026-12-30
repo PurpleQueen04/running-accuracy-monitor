@@ -1028,7 +1028,7 @@ def biller_classification():
 
     db_status = "Not configured"
     projects, monthly_averages = [], {}
-    classification_names = ["Seasoned", "Intermediate", "Trainee"]
+    classification_names = ["Seasoned", "Intermediate", "Trainees"]
     months = [
         {"number": 1, "name": "Jan"}, {"number": 2, "name": "Feb"},
         {"number": 3, "name": "Mar"}, {"number": 4, "name": "Apr"},
@@ -1060,7 +1060,7 @@ def biller_classification():
                                 CASE
                                     WHEN lower(btrim(d.source_details ->> 'BILLER CLASSIFICATION')) = 'seasoned' THEN 'Seasoned'
                                     WHEN lower(btrim(d.source_details ->> 'BILLER CLASSIFICATION')) = 'intermediate' THEN 'Intermediate'
-                                    WHEN lower(btrim(d.source_details ->> 'BILLER CLASSIFICATION')) IN ('trainee', 'trainees') THEN 'Trainee'
+                                    WHEN lower(btrim(d.source_details ->> 'BILLER CLASSIFICATION')) IN ('trainee', 'trainees') THEN 'Trainees'
                                     ELSE NULL
                                 END AS classification
                             FROM daily_biller_accuracy d
@@ -1113,7 +1113,7 @@ def biller_classification():
             db_status = "Connection error"
 
     classification_rows = [
-        {"name": "Trainees" if name == "Trainee" else name, "values": monthly_averages.get(name, {})}
+        {"name": name, "values": monthly_averages.get(name, {})}
         for name in classification_names
     ]
     selected_project = next((p for p in projects if p["id"] == project_id), None)
