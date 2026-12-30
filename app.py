@@ -400,8 +400,8 @@ def error_records_upload():
             for sheet_name, sheet_rows in sheets:
                 for row_index, row in enumerate(sheet_rows[:30]):
                     headers = [normalized_header(v) for v in (row or [])]
-                    has_user = any(v in headers for v in ("USERNAME", "USER"))
-                    has_pro = any(v in headers for v in ("PRO", "PRONUMBER", "PRO"))
+                    has_user = any(v in headers for v in ("username", "user"))
+                    has_pro = any(v in headers for v in ("pro", "pronumber"))
                     if has_user and has_pro:
                         selected = (headers, sheet_rows[row_index + 1:])
                         break
@@ -411,7 +411,7 @@ def error_records_upload():
                 raise ValueError("ERROR workbook must contain USERNAME and PRO/PRO NUMBER columns.")
             headers, data_rows = selected
             positions = {h:i for i,h in enumerate(headers) if h}
-            aliases = {"username":("USERNAME","USER"),"pro":("PRO","PRONUMBER"),"billed_date":("BILLEDDATE","DATE"),"source":("SOURCE","ORIGIN"),"audit_type":("AUDITTYPE","TYPE"),"biller_name":("BILLERNAME","BILLER","NAME"),"id_number":("IDNUMBER","ID","EMPLOYEEID"),"auditor":("AUDITOR","AUDITBY"),"zb_field":("ZBFIELD","FIELD"),"error_details":("ERRORDETAILS","ERROR","DETAILS"),"project":("PROJECT","PROJECTNAME"),"site":("SITE","LOCATION")}
+            aliases = {"username":("username","user"),"pro":("pro","pronumber"),"billed_date":("billeddate","date"),"source":("source","origin"),"audit_type":("audittype","type"),"biller_name":("billername","biller","name"),"id_number":("idnumber","id","employeeid"),"auditor":("auditor","auditby"),"zb_field":("zbfield","field"),"error_details":("errordetails","error","details"),"project":("project","projectname"),"site":("site","location")}
             indices = {k:next((positions[a] for a in names if a in positions),None) for k,names in aliases.items()}
             def cell(row, key):
                 i = indices[key]
