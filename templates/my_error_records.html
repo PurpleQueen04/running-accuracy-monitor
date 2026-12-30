@@ -41,6 +41,8 @@
               type="button"
               data-record-id="{{ r.id }}"
               data-comment="{{ r.biller_comment or '' }}"
+              data-pro="{{ r.pro or '—' }}"
+              data-error-details="{{ r.error_details or r.zb_field or '—' }}"
               onclick="openBillerResponse(this)">
               {% if r.biller_comment %}View / Edit Response{% else %}Add Response{% endif %}
             </button>
@@ -65,6 +67,10 @@
       <button type="button" class="biller-response-close" aria-label="Close" onclick="closeBillerResponse()">×</button>
     </div>
     <input type="hidden" name="record_id" id="biller-response-record-id">
+    <section class="response-record-context" aria-label="Error record details">
+      <div><span>PRO</span><strong id="biller-response-pro">—</strong></div>
+      <div><span>ERROR DETAILS</span><p id="biller-response-error-details">—</p></div>
+    </section>
     <label for="biller-response-text">Your Explanation</label>
     <textarea id="biller-response-text" name="biller_comment" rows="6" required maxlength="5000" placeholder="Type your explanation here..."></textarea>
     <div class="biller-response-dialog-actions">
@@ -119,6 +125,9 @@
   }
   .biller-response-dialog::backdrop { background: rgba(15, 23, 42, .48); }
   .biller-response-dialog form { display: grid; gap: 14px; }
+  .response-record-context { display:grid; gap:10px; padding:12px 14px; border:1px solid #dfe5eb; border-radius:10px; background:#f7f9fb; }
+  .response-record-context span { display:block; margin-bottom:3px; color:#718096; font-size:10px; font-weight:700; letter-spacing:.5px; }
+  .response-record-context strong,.response-record-context p { margin:0; color:#243447; font-size:13px; line-height:1.45; overflow-wrap:anywhere; white-space:pre-wrap; }
   .biller-response-dialog-header { display:flex; justify-content:space-between; gap:16px; align-items:flex-start; }
   .biller-response-dialog-header h2 { margin:4px 0; font-size:21px; }
   .biller-response-dialog-header p { margin:0; color:#718096; font-size:13px; }
@@ -136,6 +145,8 @@
     const dialog = document.getElementById("biller-response-dialog");
     document.getElementById("biller-response-record-id").value = button.dataset.recordId;
     document.getElementById("biller-response-text").value = button.dataset.comment || "";
+    document.getElementById("biller-response-pro").textContent = button.dataset.pro || "—";
+    document.getElementById("biller-response-error-details").textContent = button.dataset.errorDetails || "—";
     dialog.showModal();
     document.getElementById("biller-response-text").focus();
   }
