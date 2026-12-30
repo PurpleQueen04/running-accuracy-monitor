@@ -266,7 +266,7 @@ def update_account(user_id):
     assigned_site=(request.form.get("assigned_site") or "").strip()
     if assigned_site not in ("", "Leyte", "Manila"):
         assigned_site=""
-    if not full_name or role not in ("admin","qc","biller") or (password and len(password)<10) or (role=="admin" and project_ids) or (role=="biller" and (not biller_username or not project_ids or not assigned_site)) or (role=="supervisor" and len(project_ids)!=1):
+    if not full_name or role not in ("admin","qc","biller","supervisor") or (password and len(password)<10) or (role=="admin" and project_ids) or (role=="biller" and (not biller_username or not project_ids or not assigned_site)) or (role=="supervisor" and len(project_ids)!=1):
         flash("Invalid account details or assignments.","error")
         return redirect(url_for("accounts"))
     try:
