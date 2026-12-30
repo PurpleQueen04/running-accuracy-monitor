@@ -122,7 +122,7 @@ def enforce_login():
             exists = conn.execute(text("SELECT EXISTS(SELECT 1 FROM app_users)")).scalar_one()
         return redirect(url_for("login" if exists else "setup", next=request.path))
     g.user = user
-    if user["role"] == "biller" and request.endpoint not in ("dashboard", "my_error_records", "my_notifications", "mark_notification_read"):
+    if user["role"] == "biller" and request.endpoint not in ("dashboard", "my_error_records", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
         return redirect(url_for("my_error_records"))
 
 
