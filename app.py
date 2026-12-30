@@ -2460,13 +2460,20 @@ def announcements():
             flash(str(exc),"error")
     with engine.begin() as conn:
         ensure_notification_tables(conn)
+    return render_template("announcements.html",projects=get_accessible_projects(g.user),db_status="Connected")
+
+
+@app.get("/announcement-history")
+@admin_required
+def admin_announcement_history():
+    with engine.begin() as conn:
+        ensure_notification_tables(conn)
         rows=conn.execute(text("""SELECT a.*,p.name project_name,u.full_name author_name
           FROM announcements a LEFT JOIN projects p ON p.id=a.project_id
           LEFT JOIN app_users u ON u.id=a.created_by
-          WHERE (:admin AND u.role='admin') OR (:qc AND a.created_by=:uid)
-          ORDER BY a.is_archived,a.created_at DESC LIMIT 300"""),
-          {"admin":g.user["role"]=="admin","qc":g.user["role"]=="qc","uid":g.user["id"]}).mappings().all()
-    return render_template("announcements.html",announcements=rows,projects=get_accessible_projects(g.user),db_status="Connected")
+          WHERE u.role='admin'
+          ORDER BY a.is_archived,a.created_at DESC LIMIT 500""")).mappings().all()
+    return render_template("admin_announcement_history.html",announcements=rows,db_status="Connected")
 
 
 @app.route("/announcements/<int:announcement_id>/edit",methods=["GET","POST"])
