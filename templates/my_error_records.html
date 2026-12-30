@@ -13,6 +13,19 @@
 {% endwith %}
 
 <section class="panel account-panel">
+  <div class="error-review-toolbar">
+    <form method="get" action="{{ url_for('my_error_records') }}" class="error-date-filter">
+      <label for="my-error-record-date">BILLED DATE</label>
+      <select id="my-error-record-date" name="date" onchange="this.form.submit()">
+        <option value="" {% if not selected_date %}selected{% endif %}>All Dates</option>
+        {% for d in date_options %}
+          <option value="{{ d.isoformat() }}" {% if selected_date == d.isoformat() %}selected{% endif %}>{{ d.strftime("%b %d, %Y") }}</option>
+        {% endfor %}
+      </select>
+      {% if selected_date %}<a class="error-clear-filter" href="{{ url_for('my_error_records') }}">Clear filter</a>{% endif %}
+    </form>
+    <div class="error-record-count"><strong>{{ records|length }}</strong> records shown{% if selected_date %}<span>· {{ selected_date }}</span>{% endif %}</div>
+  </div>
   <div class="table-wrap">
     <table class="biller-error-table">
       <thead>
