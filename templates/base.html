@@ -19,12 +19,13 @@
     <a class="nav-item {% if request.endpoint == 'running_accuracy' %}active{% endif %}" href="{{ url_for('running_accuracy') }}">▤ <span>Running Accuracy</span></a>
     <a class="nav-item {% if request.endpoint == "accuracy_per_field" %}active{% endif %}" href="{{ url_for('accuracy_per_field') }}">▧ <span>Accuracy per Field</span></a>
     <a class="nav-item {% if request.endpoint == 'biller_classification' %}active{% endif %}" href="{{ url_for('biller_classification') }}">◫ <span>Biller Classification</span></a>
+    {% if current_account.role in ('admin','qc') %}{% endif %}
     <div class="nav-label">REPORTS & SETTINGS</div>
     <a class="nav-item {% if request.endpoint == 'accuracy_trends' %}active{% endif %}" href="{{ url_for('accuracy_trends') }}">⌁ <span>Accuracy Trends</span></a>
     <a class="nav-item {% if request.endpoint in ('monthly_reports','monthly_reports_export') %}active{% endif %}" href="{{ url_for('monthly_reports') }}">▣ <span>Monthly Reports</span></a>
     <a class="nav-item {% if request.endpoint == 'daily_upload' and request.view_args.source_type == 'INTERNAL' %}active{% endif %}" href="{{ url_for('daily_upload', source_type='INTERNAL') }}">⇧ <span>Upload Internal</span></a>
     <a class="nav-item {% if request.endpoint == 'daily_upload' and request.view_args.source_type == 'EXTERNAL' %}active{% endif %}" href="{{ url_for('daily_upload', source_type='EXTERNAL') }}">⇧ <span>Upload External</span></a>
-    <a class="nav-item {% if request.endpoint == 'daily_import_history' %}active{% endif %}" href="{{ url_for('daily_import_history') }}">◷ <span>Import History</span></a>{% if current_account.role == "qc" %}<a class="nav-item" href="{{ url_for('error_records_review') }}">▤ <span>Error Records Review</span></a>{% endif %}
+    <a class="nav-item {% if request.endpoint == 'daily_import_history' %}active{% endif %}" href="{{ url_for('daily_import_history') }}">◷ <span>Import History</span></a>
     {% if current_account.role in ('admin','qc') %}<a class="nav-item {% if request.endpoint == 'error_records_upload' %}active{% endif %}" href="{{ url_for('error_records_upload') }}">⇧ <span>Upload Error Records</span></a>{% endif %}
     {% if current_account.role == "admin" %}<a class="nav-item {% if request.endpoint == "projects" %}active{% endif %}" href="{{ url_for('projects') }}">▦ <span>Projects</span></a><a class="nav-item {% if request.endpoint == "accounts" %}active{% endif %}" href="{{ url_for('accounts') }}">⚙ <span>Account Management</span></a><a class="nav-item {% if request.endpoint == 'error_records_review' %}active{% endif %}" href="{{ url_for('error_records_review') }}">▤ <span>Error Records Review</span></a>{% endif %}
     {% endif %}
