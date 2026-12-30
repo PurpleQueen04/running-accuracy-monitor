@@ -203,8 +203,8 @@ def upload_speed():
         filename = pending["filename"]
     with engine.begin() as conn:
         recent = conn.execute(text("""
-            SELECT work_date, biller_username, site, bills_processed, manhours, ot_hours,
-                   speed, target_speed, week_start
+            SELECT work_date, week_start, week_label, biller_username, site, bills_processed, manhours, ot_hours,
+                   speed, target_speed
             FROM biller_speed_records
             WHERE project_id=:project_id
             ORDER BY work_date DESC, biller_username
