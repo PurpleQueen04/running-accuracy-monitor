@@ -485,8 +485,8 @@ def error_records_review():
         params["uid"] = g.user["id"]
 
     filter_sql = """
-      AND (:selected_project IS NULL OR e.project_id=:selected_project)
-      AND (:selected_site = '' OR e.site=:selected_site)
+      AND (CAST(:selected_project AS INTEGER) IS NULL OR e.project_id=CAST(:selected_project AS INTEGER))
+      AND (CAST(:selected_site AS TEXT) = '' OR e.site=CAST(:selected_site AS TEXT))
     """
     with engine.begin() as conn:
         ensure_error_tables(conn)
