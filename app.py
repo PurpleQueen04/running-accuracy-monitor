@@ -371,6 +371,7 @@ def ensure_error_tables(conn):
           submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE(error_record_id)
         )
     """))
+    conn.execute(text("ALTER TABLE error_records ADD COLUMN IF NOT EXISTS biller_verified_error VARCHAR(12) NOT NULL DEFAULT 'PENDING'"))
 
 
 @app.route("/error-records/upload", methods=["GET", "POST"])
@@ -478,13 +479,15 @@ def error_records_review():
             params = {"uid": g.user["id"], "selected_date": selected_date or ""}
             date_rows = conn.execute(text("""SELECT DISTINCT e.billed_date FROM error_records e
               JOIN user_project_assignments a ON a.project_id=e.project_id AND a.user_id=:uid
-              WHERE e.billed_date IS NOT NULL ORDER BY e.billed_date DESC"""),
+              WHERE e.billed_date IS NOT NULL AND e.biller_verified_error='N'
+              ORDER BY e.billed_date DESC"""),
               {"uid": g.user["id"]}).scalars().all()
             query = """SELECT e.*,p.name AS project_name,r.biller_comment
               FROM error_records e JOIN projects p ON p.id=e.project_id
               JOIN user_project_assignments a ON a.project_id=e.project_id AND a.user_id=:uid
               LEFT JOIN biller_error_responses r ON r.error_record_id=e.id
-              WHERE (:selected_date = '' OR e.billed_date = CAST(:selected_date AS DATE))
+              WHERE e.biller_verified_error='N'
+                AND (:selected_date = '' OR e.billed_date = CAST(:selected_date AS DATE))
               ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 500"""
             records = conn.execute(text(query), params).mappings().all()
     return render_template("error_records_review.html", records=records,
@@ -517,12 +520,16 @@ def my_error_records():
         if request.method=="POST":
             rid=request.form.get("record_id",type=int)
             comment=(request.form.get("biller_comment") or "").strip()
+            biller_verified=(request.form.get("biller_verified_error") or "PENDING").strip().upper()
             allowed=conn.execute(text("SELECT e.id FROM error_records e JOIN user_project_assignments a ON a.project_id=e.project_id AND a.user_id=:uid WHERE e.id=:id AND lower(e.username)=lower(:username) AND e.site=:site"),{"uid":user["id"],"id":rid,"username":user["biller_username"],"site":user["assigned_site"]}).scalar_one_or_none() if rid else None
-            if not comment or allowed is None:
+            if biller_verified not in ("Y","N","PENDING"):
+                flash("Biller Verified Error must be Y, N, or PENDING.","error")
+            elif not comment or allowed is None:
                 flash("Record not found in your assigned project/site, or comment is blank.","error")
             else:
                 conn.execute(text("INSERT INTO biller_error_responses(error_record_id,biller_username,biller_comment) VALUES(:id,:u,:c) ON CONFLICT(error_record_id) DO UPDATE SET biller_comment=EXCLUDED.biller_comment,submitted_at=NOW()"),{"id":rid,"u":user["biller_username"],"c":comment})
-                flash("Your comment has been submitted.","success")
+                conn.execute(text("UPDATE error_records SET biller_verified_error=:v,updated_at=NOW() WHERE id=:id"),{"v":biller_verified,"id":rid})
+                flash("Your response has been submitted.","success")
         records=conn.execute(text("""SELECT e.*,p.name AS project_name,r.biller_comment FROM error_records e
           JOIN projects p ON p.id=e.project_id JOIN user_project_assignments a ON a.project_id=e.project_id AND a.user_id=:uid
           LEFT JOIN biller_error_responses r ON r.error_record_id=e.id

@@ -30,7 +30,7 @@
     <table class="error-review-table">
       <thead><tr>
         <th>Project / Site</th><th>Billed Date</th><th>PRO</th><th>Username</th>
-        <th>Error Details</th><th>Biller Comment</th><th>QC Explanation</th><th>Verified</th><th>QC Response</th>
+        <th>Error Details</th><th>Biller Verified</th><th>Biller Comment</th><th>QC Explanation</th><th>QC Verified</th><th>QC Response</th>
       </tr></thead>
       <tbody>
       {% for r in records %}
@@ -40,6 +40,7 @@
           <td class="error-pro-cell">{{ r.pro }}</td>
           <td class="error-username-cell">{{ r.username }}</td>
           <td class="error-detail-cell">{{ r.error_details or r.zb_field or "—" }}</td>
+          <td><span class="error-verified-pill {% if r.biller_verified_error == 'N' %}is-no{% else %}is-pending{% endif %}">{{ r.biller_verified_error or "PENDING" }}</span></td>
           <td class="error-comment-cell">{{ r.biller_comment or "Pending" }}</td>
           <td class="error-explanation-cell">{{ r.qc_explanation or "—" }}</td>
           <td><span class="error-verified-pill {% if r.verified_error == 'Y' %}is-yes{% elif r.verified_error == 'N' %}is-no{% else %}is-pending{% endif %}">{{ r.verified_error or "PENDING" }}</span></td>
@@ -59,7 +60,7 @@
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="9" class="error-empty-cell">No Error Records found for this date.</td></tr>
+        <tr><td colspan="10" class="error-empty-cell">No Error Records found for this date.</td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -103,15 +104,16 @@
   .error-review-table th { padding:9px 5px; font-size:7px; letter-spacing:.25px; white-space:normal; overflow-wrap:anywhere; }
   .error-review-table td { padding:9px 5px; font-size:9px; line-height:1.35; white-space:normal!important; overflow-wrap:anywhere; word-break:normal; }
   .error-review-table th:first-child,.error-review-table td:first-child { padding-left:8px; }
-  .error-review-table th:nth-child(1),.error-review-table td:nth-child(1) { width:9%; }
-  .error-review-table th:nth-child(2),.error-review-table td:nth-child(2) { width:8%; }
-  .error-review-table th:nth-child(3),.error-review-table td:nth-child(3) { width:10%; }
-  .error-review-table th:nth-child(4),.error-review-table td:nth-child(4) { width:8%; }
-  .error-review-table th:nth-child(5),.error-review-table td:nth-child(5) { width:14%; }
-  .error-review-table th:nth-child(6),.error-review-table td:nth-child(6) { width:14%; }
-  .error-review-table th:nth-child(7),.error-review-table td:nth-child(7) { width:14%; }
-  .error-review-table th:nth-child(8),.error-review-table td:nth-child(8) { width:8%; }
-  .error-review-table th:nth-child(9),.error-review-table td:nth-child(9) { width:15%; }
+  .error-review-table th:nth-child(1),.error-review-table td:nth-child(1) { width:8%; }
+  .error-review-table th:nth-child(2),.error-review-table td:nth-child(2) { width:7%; }
+  .error-review-table th:nth-child(3),.error-review-table td:nth-child(3) { width:9%; }
+  .error-review-table th:nth-child(4),.error-review-table td:nth-child(4) { width:7%; }
+  .error-review-table th:nth-child(5),.error-review-table td:nth-child(5) { width:13%; }
+  .error-review-table th:nth-child(6),.error-review-table td:nth-child(6) { width:8%; }
+  .error-review-table th:nth-child(7),.error-review-table td:nth-child(7) { width:12%; }
+  .error-review-table th:nth-child(8),.error-review-table td:nth-child(8) { width:12%; }
+  .error-review-table th:nth-child(9),.error-review-table td:nth-child(9) { width:7%; }
+  .error-review-table th:nth-child(10),.error-review-table td:nth-child(10) { width:17%; }
   .error-project-cell,.error-pro-cell,.error-username-cell,.error-detail-cell,.error-comment-cell,.error-explanation-cell,.error-qc-cell { min-width:0!important; max-width:none!important; }
   .error-project-cell,.error-date-cell,.error-pro-cell,.error-username-cell { white-space:normal!important; }
   .error-qc-cell { min-width:0!important; }
