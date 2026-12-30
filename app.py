@@ -37,12 +37,16 @@ def ensure_auth_tables(conn):
         CREATE TABLE IF NOT EXISTS app_users (
             id BIGSERIAL PRIMARY KEY, username VARCHAR(80) NOT NULL UNIQUE,
             full_name VARCHAR(160) NOT NULL, password_hash TEXT NOT NULL,
-            role VARCHAR(10) NOT NULL CHECK (role IN ('admin','qc')),
+            role VARCHAR(10) NOT NULL CHECK (role IN ('admin','qc','biller')),
             is_active BOOLEAN NOT NULL DEFAULT TRUE,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
     """))
+    conn.execute(text("ALTER TABLE app_users DROP CONSTRAINT IF EXISTS app_users_role_check"))
+    conn.execute(text("ALTER TABLE app_users ADD CONSTRAINT app_users_role_check CHECK (role IN ('admin','qc','biller'))"))
+    conn.execute(text("ALTER TABLE app_users ADD COLUMN IF NOT EXISTS biller_username VARCHAR(120)"))
+    conn.execute(text("ALTER TABLE app_users ADD COLUMN IF NOT EXISTS assigned_site VARCHAR(20)"))
     conn.execute(text("""
         CREATE TABLE IF NOT EXISTS user_project_assignments (
             user_id BIGINT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
@@ -83,7 +87,7 @@ def project_is_accessible(project_id):
 def resolve_project_selection(projects, project_id):
     """Keep QC users inside their assignments and avoid an implicit All Projects view."""
     user = getattr(g, "user", None)
-    if user and user["role"] == "qc" and projects:
+    if user and user["role"] in ("qc", "biller") and projects:
         assigned_ids = {int(project["id"]) for project in projects}
         if project_id is None:
             return int(projects[0]["id"])
@@ -189,7 +193,11 @@ def accounts():
         role=(request.form.get("role") or "qc").strip().lower()
         password=request.form.get("password") or ""
         project_ids=sorted({int(x) for x in request.form.getlist("project_ids") if x.isdigit()})
-        if not username or not full_name or role not in ("admin","qc") or len(password)<10:
+        biller_username=(request.form.get("biller_username") or "").strip()
+        assigned_site=(request.form.get("assigned_site") or "").strip()
+        if assigned_site not in ("", "Leyte", "Manila"):
+            assigned_site=""
+        if not username or not full_name or role not in ("admin","qc","biller") or len(password)<10:
             flash("Complete the account details. Password must be at least 10 characters.","error")
         elif role=="admin" and project_ids:
             flash("Admin accounts automatically access all active projects.","error")
@@ -201,9 +209,16 @@ def accounts():
                                        {"ids":project_ids}).scalars().all() if project_ids else []
                     if len(valid)!=len(project_ids):
                         raise ValueError("One or more selected projects are invalid.")
-                    uid=conn.execute(text("INSERT INTO app_users(username,full_name,password_hash,role) VALUES (:u,:n,:p,:r) RETURNING id"),
-                                     {"u":username,"n":full_name,"p":generate_password_hash(password),"r":role}).scalar_one()
-                    if role=="qc":
+                    if role == "biller" and (not biller_username or not project_ids or not assigned_site):
+                        raise ValueError("Biller accounts require the exact ERROR workbook USERNAME, at least one project, and a site.")
+                    if role != "biller":
+                        biller_username, assigned_site = None, None
+                    uid=conn.execute(text("""INSERT INTO app_users
+                        (username,full_name,password_hash,role,biller_username,assigned_site)
+                        VALUES (:u,:n,:p,:r,:bu,:site) RETURNING id"""),
+                        {"u":username,"n":full_name,"p":generate_password_hash(password),"r":role,
+                         "bu":biller_username,"site":assigned_site}).scalar_one()
+                    if role in ("qc","biller"):
                         for pid in project_ids:
                             conn.execute(text("INSERT INTO user_project_assignments(user_id,project_id) VALUES (:u,:p)"),{"u":uid,"p":pid})
                 flash("Account created.","success")
@@ -214,7 +229,7 @@ def accounts():
     with engine.begin() as conn:
         ensure_auth_tables(conn)
         users=conn.execute(text("""
-            SELECT u.id,u.username,u.full_name,u.role,u.is_active,
+            SELECT u.id,u.username,u.full_name,u.role,u.is_active,u.biller_username,u.assigned_site,
               COALESCE(array_agg(p.id) FILTER (WHERE p.id IS NOT NULL),ARRAY[]::BIGINT[]) AS project_ids
             FROM app_users u LEFT JOIN user_project_assignments a ON a.user_id=u.id
             LEFT JOIN projects p ON p.id=a.project_id GROUP BY u.id ORDER BY u.created_at
@@ -246,13 +261,14 @@ def update_account(user_id):
             if len(valid)!=len(project_ids):
                 raise ValueError("One or more selected projects are invalid.")
             conn.execute(text("""
-                UPDATE app_users SET full_name=:n,role=:r,
+                UPDATE app_users SET full_name=:n,role=:r,biller_username=:bu,assigned_site=:site,
                 password_hash=CASE WHEN :has_password THEN :hash ELSE password_hash END,
                 updated_at=NOW() WHERE id=:id
-            """),{"n":full_name,"r":role,"has_password":bool(password),
+            """),{"n":full_name,"r":role,"bu":biller_username if role=="biller" else None,
+                  "site":assigned_site if role=="biller" else None,"has_password":bool(password),
                   "hash":generate_password_hash(password) if password else None,"id":user_id})
             conn.execute(text("DELETE FROM user_project_assignments WHERE user_id=:id"),{"id":user_id})
-            if role=="qc":
+            if role in ("qc","biller"):
                 for pid in project_ids:
                     conn.execute(text("INSERT INTO user_project_assignments(user_id,project_id) VALUES (:u,:p)"),{"u":user_id,"p":pid})
         flash("Account updated. Blank password keeps the current password.","success")
