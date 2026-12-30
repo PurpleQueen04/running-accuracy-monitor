@@ -226,6 +226,16 @@ def confirm_speed_upload():
     try:
         with engine.begin() as conn:
             ensure_speed_table(conn)
+            weekly_targets = {}
+            for row in pending["rows"]:
+                weekly_targets.setdefault(row["week_start"], row["target_speed"])
+            for week_start, target_speed in weekly_targets.items():
+                stored_targets = conn.execute(text("""
+                    SELECT DISTINCT target_speed FROM biller_speed_records
+                    WHERE project_id=:project_id AND week_start=:week_start
+                """), {"project_id": pending["project_id"], "week_start": week_start}).scalars().all()
+                if any(abs(float(existing) - float(target_speed)) > 0.0001 for existing in stored_targets):
+                    raise ValueError(f"Target Speed for the week starting {week_start} is already set to a different value. Keep one target per week.")
             for row in pending["rows"]:
                 conn.execute(text("""
                     INSERT INTO biller_speed_records
@@ -244,6 +254,8 @@ def confirm_speed_upload():
         PENDING_SPEED_IMPORTS.pop(token, None)
         session.pop("speed_preview_token", None)
         flash(f"Successfully imported {len(pending['rows'])} Speed record(s). Existing Accuracy records were not changed.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
     except SQLAlchemyError:
         flash("Speed import failed. No partial changes were committed.", "error")
     return redirect(url_for("upload_speed"))
