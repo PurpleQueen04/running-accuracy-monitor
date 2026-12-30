@@ -887,7 +887,7 @@ def my_daily_accuracy():
                                 value = row[key]
                                 if value is not None:
                                     x = 60 + idx * width
-                                    y = 250 - ((max(75, min(100, value)) - 75) * 8)
+                                    y = 250 - ((max(50, min(100, value)) - 50) * 4)
                                     points.append(f"{x:.1f},{y:.1f}")
                                     point_details.append({
                                         "x": f"{x:.1f}", "y": f"{y:.1f}",
