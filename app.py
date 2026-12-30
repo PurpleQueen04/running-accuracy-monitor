@@ -124,7 +124,7 @@ def enforce_login():
     g.user = user
     if user["role"] == "biller" and request.endpoint not in ("dashboard", "my_error_records", "my_daily_accuracy", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
         return redirect(url_for("my_error_records"))
-    if user["role"] == "supervisor" and request.endpoint not in ("dashboard", "running_accuracy", "accuracy_trends", "upload_speed", "supervisor_daily_accuracy", "announcements", "edit_announcement", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
+    if user["role"] == "supervisor" and request.endpoint not in ("dashboard", "running_accuracy", "accuracy_trends", "upload_speed", "supervisor_daily_accuracy", "below_target_billers", "announcements", "edit_announcement", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
         return redirect(url_for("dashboard"))
 
 
