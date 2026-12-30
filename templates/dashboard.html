@@ -53,6 +53,10 @@
 
 <div class="dashboard-two-col">
   <section class="panel dashboard-panel">
+    {% set default_metric = namespace(index=0) %}
+    {% for series in trend_series %}
+      {% if 'WOC' in series.label|upper and 'PROJECTED' not in series.label|upper %}{% set default_metric.index = loop.index0 %}{% endif %}
+    {% endfor %}
     <div class="panel-heading">
       <div><h2>Accuracy Trend</h2><p>{% if selected_project %}{{ selected_project.name }} · {% else %}External WC by project · {% endif %}{{ year }}</p></div>
       <label class="trend-metric-filter">ACCURACY TYPE
@@ -64,10 +68,6 @@
       </label>
     </div>
     {% if trend_series %}
-    {% set default_metric = namespace(index=0) %}
-    {% for series in trend_series %}
-      {% if 'WOC' in series.label|upper and 'PROJECTED' not in series.label|upper %}{% set default_metric.index = loop.index0 %}{% endif %}
-    {% endfor %}
     <div class="trend-chart-wrap" style="padding:8px 14px 0 8px;overflow-x:auto">
       {% set bar_width = [18, 42 / (trend_series|length)]|min %}
       <svg class="trend-chart" viewBox="0 0 760 300" role="img" aria-label="Monthly grouped column chart with percentage labels displayed above each accuracy bar." style="display:block;width:100%;min-width:620px;height:auto;overflow:visible">
