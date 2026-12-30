@@ -763,7 +763,7 @@ def build_monthly_report_data(project_id, site, year, month):
     }
     weighted = {"internal":[0.0,0.0],"external_wc":[0.0,0.0],"external_woc":[0.0,0.0]}
     excluded = {
-        "BILLER DISPLAY NAME","SITE","BILLER CLASSIFICATION","FIELDS","ERROR CATEGORY",
+        "BILLER DISPLAY NAME","SITE","BILLER CLASSIFICATION","_ACT_FIELD_COLUMNS","FIELDS","ERROR CATEGORY",
         "ROOT CAUSE","DATE","USER","NAME","BILLS PROCESSED","AUDITED","ERROR",
         "ACCURACY","PER AUDITED ACCURACY","PER AUDITED ACCURACY - WOC",
     }
@@ -798,16 +798,26 @@ def build_monthly_report_data(project_id, site, year, month):
                 weighted["external_woc"][0] += float(rec["accuracy_woc_pct"])*audited
                 weighted["external_woc"][1] += audited
             details = rec["source_details"] or {}
+            # ACT stores its individual field-error columns from Excel column S onward.
+            # The parser records those headers explicitly because source_details is JSON
+            # and no longer retains the original worksheet column positions.
+            act_field_columns = set(details.get("_ACT_FIELD_COLUMNS", []))
             for key, value in details.items():
                 normalized = str(key).strip().upper()
-                # Monthly Reports field-error section is limited to ZB columns.
-                if not normalized.startswith("ZB"):
+                if normalized == "_ACT_FIELD_COLUMNS":
+                    continue
+                if act_field_columns:
+                    if key not in act_field_columns:
+                        continue
+                elif not normalized.startswith("ZB"):
                     continue
                 if normalized in excluded or not re.search(r"[A-Z]", normalized):
                     continue
                 try:
                     number = float(str(value).replace(",","").strip())
-                    if number < 0:
+                    # Only positive numeric values represent field errors.
+                    # Zero, blanks, text, and negative values are not counted.
+                    if number <= 0:
                         continue
                 except (TypeError,ValueError):
                     continue
@@ -1684,6 +1694,13 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
                 details["Biller Display Name"] = display_name
             details["SITE"] = site_value
             classification_value = str(value_at(row, find("BILLER CLASSIFICATION")) or "").strip() if source_type == "EXTERNAL" else None
+            if project_wide_act:
+                # ACT field-error columns begin at Excel column S (1-based).
+                details["_ACT_FIELD_COLUMNS"] = [
+                    str(heading).strip()[:120]
+                    for idx, heading in enumerate(headers)
+                    if idx >= 18 and str(heading or "").strip()
+                ]
             for idx,heading in enumerate(headers):
                 key=normalized_header(heading)
                 if not key or key in excluded or idx>=len(row):
