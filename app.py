@@ -2338,7 +2338,7 @@ def ensure_notification_tables(conn):
 def _qc_announcement_visible_sql():
     return """
       a.is_archived=FALSE AND (a.expires_at IS NULL OR a.expires_at >= CURRENT_DATE)
-      AND EXISTS (SELECT 1 FROM app_users author WHERE author.id=a.created_by AND author.role='qc')
+      AND EXISTS (SELECT 1 FROM app_users author WHERE author.id=a.created_by AND author.role IN ('admin','qc'))
     """
 
 
