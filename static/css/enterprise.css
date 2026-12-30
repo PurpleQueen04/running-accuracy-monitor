@@ -238,3 +238,8 @@ footer{padding:25px;color:#95a2b3;font-size:10px}
 .login-mobile-footer{display:none;color:#8b99a8;font-size:10px;margin-top:22px}
 @media(max-width:900px){.login-page{grid-template-columns:minmax(0,.9fr) minmax(380px,1.1fr)}.login-brand-panel{padding:32px}.login-brand-content h1{font-size:35px}.login-form-panel{padding:30px}}
 @media(max-width:680px){.login-page{grid-template-columns:1fr}.login-brand-panel{min-height:auto;padding:22px 24px 25px}.login-brand-content{padding:35px 0 12px;margin:0}.login-brand-content h1{font-size:30px}.login-brand-content>p{font-size:12px}.login-chart-card{display:none}.login-brand-footer{display:none}.login-form-panel{padding:30px 20px 35px}.login-form-card{padding:27px 23px}.login-form-card h2{font-size:27px}.login-mobile-footer{display:block}}
+
+/* Name-matched illustrated account avatars */
+.top-right .avatar{width:40px;height:40px;flex:0 0 40px;padding:0;overflow:hidden;border-radius:50%;background:#e8f8f5;border:2px solid #d5eee8;display:grid;place-items:center;box-shadow:0 2px 7px rgba(23,53,79,.08)}
+.top-right .avatar img{display:block;width:100%;height:100%;object-fit:cover;border-radius:50%}
+@media(max-width:760px){.top-right .avatar{width:36px;height:36px;flex-basis:36px}}
