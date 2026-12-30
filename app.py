@@ -2307,8 +2307,6 @@ def health():
         return {"status": "degraded", "database": "unavailable"}, 503
 
 
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.getenv("PORT", "5000")), debug=True)
 
 
 # Additional Instructions / Announcements
@@ -2396,8 +2394,8 @@ def _announcement_values():
         raise ValueError("Select a valid site.")
     if g.user["role"]=="qc":
         allowed={int(p["id"]) for p in get_accessible_projects(g.user)}
-        if audience=="ALL" or (project_id and project_id not in allowed):
-            raise ValueError("QC can only post to assigned projects.")
+        if audience=="ALL" or (audience in ("PROJECT","SITE","BILLER") and (not project_id or project_id not in allowed)):
+            raise ValueError("QC can only post to assigned projects. Select one of your assigned projects.")
     return {"title":title,"body":body,"priority":priority,"audience":audience,
             "project_id":project_id if audience!="ALL" else None,"site":site,
             "biller_username":biller_username if audience=="BILLER" else None,
@@ -2494,3 +2492,7 @@ def mark_notification_read(announcement_id):
         conn.execute(text("""INSERT INTO announcement_reads(announcement_id,user_id) VALUES(:aid,:uid)
           ON CONFLICT(announcement_id,user_id) DO NOTHING"""),{"aid":announcement_id,"uid":g.user["id"]})
     return redirect(url_for("my_notifications"))
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.getenv("PORT", "5000")), debug=True)
