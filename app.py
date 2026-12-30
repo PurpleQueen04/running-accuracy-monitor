@@ -465,38 +465,57 @@ def error_records_review():
     except ValueError:
         selected_date = ""
 
+    projects = get_accessible_projects()
+    allowed_project_ids = {int(p["id"]) for p in projects}
+    selected_project = request.args.get("project", type=int)
+    if selected_project not in allowed_project_ids:
+        selected_project = None
+    selected_site = (request.args.get("site") or "").strip()
+    if selected_site not in ("Leyte", "Manila"):
+        selected_site = ""
+
+    params = {"selected_project": selected_project, "selected_site": selected_site,
+              "selected_date": selected_date or ""}
+    if g.user["role"] == "admin":
+        scope_join = "JOIN biller_error_responses r ON r.error_record_id=e.id"
+        scope_where = "BTRIM(COALESCE(r.biller_comment,'')) <> ''"
+    else:
+        scope_join = "JOIN user_project_assignments a ON a.project_id=e.project_id AND a.user_id=:uid LEFT JOIN biller_error_responses r ON r.error_record_id=e.id"
+        scope_where = "e.biller_verified_error='N'"
+        params["uid"] = g.user["id"]
+
+    filter_sql = """
+      AND (:selected_project IS NULL OR e.project_id=:selected_project)
+      AND (:selected_site = '' OR e.site=:selected_site)
+    """
     with engine.begin() as conn:
         ensure_error_tables(conn)
-        if g.user["role"] == "admin":
-            # Admin review shows only records with a non-empty submitted biller response.
-            date_rows = conn.execute(text("""SELECT DISTINCT e.billed_date FROM error_records e
-              JOIN biller_error_responses r ON r.error_record_id=e.id
-              WHERE e.billed_date IS NOT NULL AND BTRIM(COALESCE(r.biller_comment,'')) <> ''
-              ORDER BY e.billed_date DESC""")).scalars().all()
-            query = """SELECT e.*,p.name AS project_name,r.biller_comment
-              FROM error_records e JOIN projects p ON p.id=e.project_id
-              JOIN biller_error_responses r ON r.error_record_id=e.id
-              WHERE BTRIM(COALESCE(r.biller_comment,'')) <> ''
-                AND (CAST(:selected_date AS TEXT) = '' OR e.billed_date = CAST(:selected_date AS DATE))
-              ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 500"""
-            records = conn.execute(text(query), {"selected_date": selected_date or ""}).mappings().all()
-        else:
-            params = {"uid": g.user["id"], "selected_date": selected_date or ""}
-            date_rows = conn.execute(text("""SELECT DISTINCT e.billed_date FROM error_records e
-              JOIN user_project_assignments a ON a.project_id=e.project_id AND a.user_id=:uid
-              WHERE e.billed_date IS NOT NULL AND e.biller_verified_error='N'
-              ORDER BY e.billed_date DESC"""),
-              {"uid": g.user["id"]}).scalars().all()
-            query = """SELECT e.*,p.name AS project_name,r.biller_comment
-              FROM error_records e JOIN projects p ON p.id=e.project_id
-              JOIN user_project_assignments a ON a.project_id=e.project_id AND a.user_id=:uid
-              LEFT JOIN biller_error_responses r ON r.error_record_id=e.id
-              WHERE e.biller_verified_error='N'
-                AND (:selected_date = '' OR e.billed_date = CAST(:selected_date AS DATE))
-              ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 500"""
-            records = conn.execute(text(query), params).mappings().all()
+        site_rows = conn.execute(text(f"""
+          SELECT DISTINCT e.site FROM error_records e
+          {scope_join}
+          WHERE {scope_where} {filter_sql}
+          ORDER BY e.site
+        """), params).scalars().all()
+        date_rows = conn.execute(text(f"""
+          SELECT DISTINCT e.billed_date FROM error_records e
+          {scope_join}
+          WHERE {scope_where} {filter_sql}
+            AND e.billed_date IS NOT NULL
+          ORDER BY e.billed_date DESC
+        """), params).scalars().all()
+        query = f"""
+          SELECT e.*,p.name AS project_name,r.biller_comment
+          FROM error_records e JOIN projects p ON p.id=e.project_id
+          {scope_join}
+          WHERE {scope_where} {filter_sql}
+            AND (CAST(:selected_date AS TEXT) = '' OR e.billed_date = CAST(:selected_date AS DATE))
+          ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 500
+        """
+        records = conn.execute(text(query), params).mappings().all()
     return render_template("error_records_review.html", records=records,
-      date_options=date_rows, selected_date=selected_date, db_status="Connected")
+      projects=projects, site_options=site_rows, date_options=date_rows,
+      selected_project=selected_project, selected_site=selected_site,
+      selected_date=selected_date, db_status="Connected")
 
 @app.post("/error-records/<int:record_id>/qc")
 @staff_required
