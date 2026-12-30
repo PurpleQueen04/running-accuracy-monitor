@@ -292,6 +292,31 @@ def delete_account(user_id):
     return redirect(url_for("accounts"))
 
 
+
+@app.route("/projects", methods=["GET", "POST"])
+@admin_required
+def projects():
+    if request.method == "POST":
+        name = (request.form.get("name") or "").strip()
+        if not name or len(name) > 100:
+            flash("Enter a project name with a maximum of 100 characters.", "error")
+        else:
+            try:
+                with engine.begin() as conn:
+                    existing = conn.execute(text("SELECT id FROM projects WHERE lower(name)=lower(:name)"), {"name": name}).first()
+                    if existing:
+                        flash("A project with that name already exists.", "error")
+                    else:
+                        conn.execute(text("INSERT INTO projects(name) VALUES (:name)"), {"name": name})
+                        flash("Project added successfully. It is now available in project filters and upload forms.", "success")
+            except SQLAlchemyError:
+                flash("Unable to add the project. Please try again.", "error")
+        return redirect(url_for("projects"))
+    with engine.connect() as conn:
+        project_rows = conn.execute(text("SELECT id, name, is_active, created_at FROM projects ORDER BY name")).mappings().all()
+    return render_template("projects.html", projects=project_rows, db_status="Connected")
+
+
 def get_projects():
     if not engine:
         return []
