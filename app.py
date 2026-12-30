@@ -595,8 +595,8 @@ def dashboard():
                     values = {int(r["report_month"]): number(r[key]) for r in chart_rows if r.get(key) is not None}
                     points, markers = [], []
                     for month_num, value in sorted(values.items()):
-                        x = 36 + (month_num - 1) * 62
-                        y = 150 - (max(0, min(100, value)) * 1.35)
+                        x = 58 + (month_num - 1) * 59
+                        y = 210 - ((max(80, min(100, value)) - 80) * 8)
                         points.append(f"{x:.1f},{y:.1f}")
                         month_row = next((r for r in chart_rows if int(r["report_month"]) == month_num), {})
                         tooltip_values = [
@@ -607,7 +607,7 @@ def dashboard():
                         tooltip = [f"{month_labels[month_num-1]}"]
                         tooltip.extend(f"{name}: {float(v):.2f}%" if v is not None else f"{name}: No data"
                                        for name, v in tooltip_values)
-                        markers.append({"x": f"{x:.1f}", "y": f"{y:.1f}", "title": " | ".join(tooltip)})
+                        markers.append({"x": f"{x:.1f}", "y": f"{y:.1f}", "value": f"{value:.2f}", "title": " | ".join(tooltip)})
                     if points:
                         trend_series.append({"label": label, "color": color, "points": " ".join(points), "markers": markers})
             else:
@@ -617,8 +617,8 @@ def dashboard():
                               for r in chart_rows if r.get("external_accuracy_wc") is not None}
                     points, markers = [], []
                     for month_num, value in sorted(values.items()):
-                        x = 36 + (month_num - 1) * 62
-                        y = 150 - (max(0, min(100, value)) * 1.35)
+                        x = 58 + (month_num - 1) * 59
+                        y = 210 - ((max(80, min(100, value)) - 80) * 8)
                         points.append(f"{x:.1f},{y:.1f}")
                         month_row = next((r for r in chart_rows if int(r["report_month"]) == month_num), {})
                         tooltip_values = [
@@ -629,7 +629,7 @@ def dashboard():
                         tooltip = [f"{month_labels[month_num-1]}"]
                         tooltip.extend(f"{name}: {float(v):.2f}%" if v is not None else f"{name}: No data"
                                        for name, v in tooltip_values)
-                        markers.append({"x": f"{x:.1f}", "y": f"{y:.1f}", "title": " | ".join(tooltip)})
+                        markers.append({"x": f"{x:.1f}", "y": f"{y:.1f}", "value": f"{value:.2f}", "title": " | ".join(tooltip)})
                     if points:
                         trend_series.append({
                             "label": project["name"], "color": palette[index % len(palette)],
