@@ -2235,6 +2235,25 @@ if __name__ == "__main__":
                         "biller_username": g.user["biller_username"], "year": year
                     }).mappings().all()
                     by_month = {int(r["report_month"]): dict(r) for r in rows}
+                    # ACT External workbooks are project-wide (no biller USER column).
+                    # Share those External accuracy values with ACT billers without
+                    # attributing project-wide volume or errors to an individual.
+                    if project["name"].strip().upper() == "ACT":
+                        project_external = conn.execute(text("""
+                            SELECT EXTRACT(MONTH FROM work_date)::INTEGER AS report_month,
+                              SUM(accuracy_pct * audited) / NULLIF(SUM(audited) FILTER (WHERE accuracy_pct IS NOT NULL),0) AS external_accuracy_wc,
+                              SUM(accuracy_woc_pct * audited) / NULLIF(SUM(audited) FILTER (WHERE accuracy_woc_pct IS NOT NULL),0) AS external_accuracy_woc
+                            FROM daily_project_accuracy
+                            WHERE project_id=:project_id AND site=:site AND source_type='EXTERNAL'
+                              AND EXTRACT(YEAR FROM work_date)=:year
+                            GROUP BY EXTRACT(MONTH FROM work_date)
+                        """), {"project_id":project["id"],"site":g.user["assigned_site"],"year":year}).mappings().all()
+                        for project_row in project_external:
+                            target = by_month.setdefault(int(project_row["report_month"]), {"report_month":int(project_row["report_month"])})
+                            if target.get("external_accuracy_wc") is None:
+                                target["external_accuracy_wc"] = project_row["external_accuracy_wc"]
+                            if target.get("external_accuracy_woc") is None:
+                                target["external_accuracy_woc"] = project_row["external_accuracy_woc"]
                     monthly = []
                     for month in range(1, 13):
                         r = by_month.get(month, {})
