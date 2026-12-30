@@ -437,7 +437,15 @@ def get_monthly_rows(project_id, year, site=None):
                    WHERE d.source_type = 'EXTERNAL'
                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month
                ) ELSE m.error_count END AS error_count,
-               (
+               COALESCE((
+                   SELECT SUM(dp.disputes)
+                   FROM daily_project_accuracy dp
+                   WHERE dp.project_id = :project_id
+                     AND (CAST(:site AS VARCHAR) IS NULL OR dp.site = CAST(:site AS VARCHAR))
+                     AND dp.source_type = 'EXTERNAL'
+                     AND EXTRACT(YEAR FROM dp.work_date) = :year
+                     AND EXTRACT(MONTH FROM dp.work_date) = k.report_month
+               ), 0) + COALESCE((
                    SELECT SUM(
                        CASE
                            WHEN jsonb_typeof(kv.value) = 'number'
@@ -456,7 +464,7 @@ def get_monthly_rows(project_id, year, site=None):
                      AND EXTRACT(YEAR FROM db.work_date) = :year
                      AND EXTRACT(MONTH FROM db.work_date) = k.report_month
                      AND regexp_replace(lower(kv.key), '[^a-z0-9]', '', 'g') = 'disputewoc'
-               ) AS disputes,
+               ), 0) AS disputes,
                COALESCE((
                    SELECT CASE WHEN SUM(d.accuracy_weight) = 0 THEN NULL
                                ELSE SUM(d.accuracy_weighted_sum) / SUM(d.accuracy_weight) END
@@ -1406,6 +1414,7 @@ def ensure_daily_table(conn):
             billed_processed NUMERIC(14,2),
             audited NUMERIC(14,2),
             error_count NUMERIC(14,2),
+            disputes NUMERIC(14,2),
             accuracy_pct NUMERIC(9,4),
             accuracy_woc_pct NUMERIC(9,4),
             source_details JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -1414,6 +1423,7 @@ def ensure_daily_table(conn):
             UNIQUE (project_id, source_type, work_date, site)
         )
     """))
+    conn.execute(text("ALTER TABLE daily_project_accuracy ADD COLUMN IF NOT EXISTS disputes NUMERIC(14,2)"))
     conn.execute(text("""
         CREATE TABLE IF NOT EXISTS daily_import_history (
             id BIGSERIAL PRIMARY KEY,
@@ -1628,6 +1638,7 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
         find("DATE"), find("BILLS PROCESSED"), find("AUDITED"), find("ERROR")
     )
     site_i = find("SITE")
+    dispute_i = find("DISPUTE - WOC", "DISPUTE WOC")
     user_i, name_i = find("USER"), find("NAME")
     biller_i = user_i if user_i is not None else name_i
     project_wide_act = source_type == "EXTERNAL" and normalized_header(selected_project) == "act"
@@ -1705,6 +1716,7 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
                     value_at(row,audited_i),"AUDITED",non_numeric_as_blank=True
                 ),
                 "error_count":parse_number(value_at(row,error_i),"ERROR"),
+                "disputes":parse_number(value_at(row,dispute_i),"DISPUTE - WOC") if source_type == "EXTERNAL" else None,
                 "accuracy_pct":accuracy,"accuracy_woc_pct":accuracy_woc,
                 "source_details":details,"row_number":row_no,
             })
@@ -1790,13 +1802,13 @@ def confirm_daily_upload(source_type):
                 if source_type == "EXTERNAL" and row["project"].strip().upper() == "ACT" and not row["biller_name"]:
                     conn.execute(text("""
                         INSERT INTO daily_project_accuracy
-                          (project_id,source_type,site,work_date,billed_processed,audited,error_count,
+                          (project_id,source_type,site,work_date,billed_processed,audited,error_count,disputes,
                            accuracy_pct,accuracy_woc_pct,source_details,source_file)
                         VALUES (:project_id,:source_type,:site,:work_date,:billed_processed,:audited,
-                           :error_count,:accuracy_pct,:accuracy_woc_pct,CAST(:source_details AS JSONB),:source_file)
+                           :error_count,:disputes,:accuracy_pct,:accuracy_woc_pct,CAST(:source_details AS JSONB),:source_file)
                         ON CONFLICT (project_id,source_type,work_date,site)
                         DO UPDATE SET billed_processed=EXCLUDED.billed_processed,
-                          audited=EXCLUDED.audited,error_count=EXCLUDED.error_count,
+                          audited=EXCLUDED.audited,error_count=EXCLUDED.error_count,disputes=EXCLUDED.disputes,
                           accuracy_pct=EXCLUDED.accuracy_pct,accuracy_woc_pct=EXCLUDED.accuracy_woc_pct,
                           source_details=EXCLUDED.source_details,source_file=EXCLUDED.source_file,imported_at=NOW()
                     """),{**row,"source_type":source_type,
