@@ -327,6 +327,15 @@ def delete_account(user_id):
 
 
 
+def staff_required(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        if not getattr(g, "user", None) or g.user["role"] not in ("admin", "qc"):
+            abort(403)
+        return fn(*args, **kwargs)
+    return wrapped
+
+
 def ensure_error_tables(conn):
     conn.execute(text("""
         CREATE TABLE IF NOT EXISTS error_records (
@@ -424,18 +433,25 @@ def error_records_upload():
     return render_template("error_records_upload.html", projects=projects, db_status="Connected")
 
 @app.get("/error-records")
-@admin_required
+@staff_required
 def error_records_review():
     with engine.begin() as conn:
         ensure_error_tables(conn)
-        records=conn.execute(text("""SELECT e.*,p.name AS project_name,r.biller_comment
-          FROM error_records e JOIN projects p ON p.id=e.project_id
-          LEFT JOIN biller_error_responses r ON r.error_record_id=e.id
-          ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 500""")).mappings().all()
+        if g.user["role"] == "admin":
+            records=conn.execute(text("""SELECT e.*,p.name AS project_name,r.biller_comment
+              FROM error_records e JOIN projects p ON p.id=e.project_id
+              LEFT JOIN biller_error_responses r ON r.error_record_id=e.id
+              ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 500""")).mappings().all()
+        else:
+            records=conn.execute(text("""SELECT e.*,p.name AS project_name,r.biller_comment
+              FROM error_records e JOIN projects p ON p.id=e.project_id
+              JOIN user_project_assignments a ON a.project_id=e.project_id AND a.user_id=:uid
+              LEFT JOIN biller_error_responses r ON r.error_record_id=e.id
+              ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 500"""),{"uid":g.user["id"]}).mappings().all()
     return render_template("error_records_review.html",records=records,db_status="Connected")
 
 @app.post("/error-records/<int:record_id>/qc")
-@admin_required
+@staff_required
 def update_error_qc(record_id):
     verified=(request.form.get("verified_error") or "").strip().upper()
     explanation=(request.form.get("qc_explanation") or "").strip()
@@ -444,7 +460,11 @@ def update_error_qc(record_id):
         return redirect(url_for("error_records_review"))
     with engine.begin() as conn:
         ensure_error_tables(conn)
-        conn.execute(text("UPDATE error_records SET verified_error=:v,qc_explanation=:q,qc_name=:n,updated_at=NOW() WHERE id=:id"),{"v":verified,"q":explanation,"n":g.user["full_name"],"id":record_id})
+        result=conn.execute(text("""UPDATE error_records SET verified_error=:v,qc_explanation=:q,qc_name=:n,updated_at=NOW()
+          WHERE id=:id AND (:admin OR project_id IN (SELECT project_id FROM user_project_assignments WHERE user_id=:uid))"""),
+          {"v":verified,"q":explanation,"n":g.user["full_name"],"id":record_id,"admin":g.user["role"]=="admin","uid":g.user["id"]})
+        if result.rowcount == 0:
+            abort(404)
     flash("QC review saved.","success")
     return redirect(url_for("error_records_review"))
 
