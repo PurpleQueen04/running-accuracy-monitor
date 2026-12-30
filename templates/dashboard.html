@@ -55,7 +55,13 @@
   <section class="panel dashboard-panel">
     <div class="panel-heading">
       <div><h2>Accuracy Trend</h2><p>{% if selected_project %}{{ selected_project.name }} · {% else %}External WC by project · {% endif %}{{ year }}</p></div>
-      <span class="subtle-tag">MONTHLY TREND</span>
+      <label class="trend-metric-filter">ACCURACY TYPE
+        <select id="dashboardAccuracyMetric" aria-label="Select accuracy metric">
+          {% for series in trend_series %}
+          <option value="{{ loop.index0 }}" {% if loop.first %}selected{% endif %}>{{ series.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
     </div>
     {% if trend_series %}
     <div class="trend-chart-wrap" style="padding:8px 14px 0 8px;overflow-x:auto">
@@ -71,7 +77,8 @@
           <text x="{{ x }}" y="272" text-anchor="middle" class="chart-axis-label" font-size="10">{{ month }}</text>
         {% endfor %}
         {% for series in trend_series %}
-          {% set offset = (loop.index0 - (trend_series|length - 1) / 2) * bar_width %}
+          <g class="accuracy-series" data-series-index="{{ loop.index0 }}" {% if not loop.first %}style="display:none"{% endif %}>
+          {% set offset = 0 %}
           {% for marker in series.markers %}
             {% set value = marker.value|float %}
             {% set safe_value = [50, [100, value]|min]|max %}
@@ -81,15 +88,34 @@
             </rect>
             <text x="{{ marker.x|float + offset }}" y="{{ [55, bar_y - 5]|max }}" text-anchor="middle" fill="{{ series.color }}" font-size="8.5" font-weight="700" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round" paint-order="stroke" pointer-events="none">{{ marker.value }}%</text>
           {% endfor %}
+          </g>
         {% endfor %}
         <line x1="48" x2="730" y1="245" y2="245" stroke="#9aa6b2" stroke-width="1"/>
       </svg>
     </div>
-    <div class="trend-legend">
+    <div class="trend-legend" id="dashboardAccuracyLegend">
       {% for series in trend_series %}
-        <span><i style="background:{{ series.color }}"></i>{{ series.label }}</span>
+        <span class="accuracy-legend-item" data-series-index="{{ loop.index0 }}" {% if not loop.first %}style="display:none"{% endif %}><i style="background:{{ series.color }}"></i>{{ series.label }}</span>
       {% endfor %}
     </div>
+    <script>
+      (function () {
+        const selector = document.getElementById('dashboardAccuracyMetric');
+        if (!selector) return;
+        const chart = selector.closest('.dashboard-panel');
+        const groups = chart.querySelectorAll('.accuracy-series');
+        const legendItems = chart.querySelectorAll('.accuracy-legend-item');
+        selector.addEventListener('change', function () {
+          const selected = this.value;
+          groups.forEach(function (group) {
+            group.style.display = group.dataset.seriesIndex === selected ? '' : 'none';
+          });
+          legendItems.forEach(function (item) {
+            item.style.display = item.dataset.seriesIndex === selected ? 'inline-flex' : 'none';
+          });
+        });
+      })();
+    </script>
     {% else %}
     <div class="empty-state"><strong>No accuracy trend available</strong><span>Import data for the selected project, site, and year to display the trend.</span></div>
     {% endif %}
