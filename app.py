@@ -364,6 +364,18 @@ def get_monthly_rows(project_id, year, site=None):
               AND (CAST(:site AS VARCHAR) IS NULL OR site = CAST(:site AS VARCHAR))
               AND EXTRACT(YEAR FROM work_date) = :year
             GROUP BY project_id, source_type, work_date
+            UNION ALL
+            SELECT project_id, source_type, work_date,
+                   SUM(billed_processed), SUM(audited), SUM(error_count),
+                   SUM(accuracy_pct * audited),
+                   SUM(CASE WHEN accuracy_pct IS NOT NULL THEN audited ELSE 0 END),
+                   SUM(accuracy_woc_pct * audited),
+                   SUM(CASE WHEN accuracy_woc_pct IS NOT NULL THEN audited ELSE 0 END)
+            FROM daily_project_accuracy
+            WHERE project_id = :project_id
+              AND (CAST(:site AS VARCHAR) IS NULL OR site = CAST(:site AS VARCHAR))
+              AND EXTRACT(YEAR FROM work_date) = :year
+            GROUP BY project_id, source_type, work_date
         ),
         daily_source_totals AS (
             SELECT project_id, source_type, work_date,
@@ -692,6 +704,14 @@ def build_monthly_report_data(project_id, site, year, month):
             SELECT source_type, work_date, biller_name, billed_processed, audited,
                    error_count, accuracy_pct, accuracy_woc_pct, source_details
             FROM daily_biller_accuracy
+            WHERE project_id=:project_id
+              AND (CAST(:site AS VARCHAR) IS NULL OR site=CAST(:site AS VARCHAR))
+              AND EXTRACT(YEAR FROM work_date)=:year
+              AND EXTRACT(MONTH FROM work_date)=:month
+            UNION ALL
+            SELECT source_type, work_date, NULL::VARCHAR AS biller_name, billed_processed, audited,
+                   error_count, accuracy_pct, accuracy_woc_pct, source_details
+            FROM daily_project_accuracy
             WHERE project_id=:project_id
               AND (CAST(:site AS VARCHAR) IS NULL OR site=CAST(:site AS VARCHAR))
               AND EXTRACT(YEAR FROM work_date)=:year
