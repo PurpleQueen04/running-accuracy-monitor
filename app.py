@@ -124,7 +124,7 @@ def enforce_login():
     g.user = user
     if user["role"] == "biller" and request.endpoint not in ("dashboard", "my_error_records", "my_daily_accuracy", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
         return redirect(url_for("my_error_records"))
-    if user["role"] == "supervisor" and request.endpoint not in ("dashboard", "running_accuracy", "accuracy_trends", "upload_speed", "supervisor_daily_accuracy", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
+    if user["role"] == "supervisor" and request.endpoint not in ("dashboard", "running_accuracy", "accuracy_trends", "upload_speed", "supervisor_daily_accuracy", "announcements", "edit_announcement", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
         return redirect(url_for("dashboard"))
 
 
@@ -355,7 +355,7 @@ def delete_account(user_id):
 def staff_required(fn):
     @wraps(fn)
     def wrapped(*args, **kwargs):
-        if not getattr(g, "user", None) or g.user["role"] not in ("admin", "qc"):
+        if not getattr(g, "user", None) or g.user["role"] not in ("admin", "qc", "supervisor"):
             abort(403)
         return fn(*args, **kwargs)
     return wrapped
@@ -2551,15 +2551,15 @@ def ensure_notification_tables(conn):
 def _qc_announcement_visible_sql():
     return """
       a.is_archived=FALSE AND (a.expires_at IS NULL OR a.expires_at >= CURRENT_DATE)
-      AND EXISTS (SELECT 1 FROM app_users author WHERE author.id=a.created_by AND author.role IN ('admin','qc'))
+      AND EXISTS (SELECT 1 FROM app_users author WHERE author.id=a.created_by AND author.role IN ('admin','qc','supervisor'))
     """
 
 
 def _supervisor_announcement_visible_sql():
     return """
       a.is_archived=FALSE AND (a.expires_at IS NULL OR a.expires_at >= CURRENT_DATE)
-      AND EXISTS (SELECT 1 FROM app_users author WHERE author.id=a.created_by AND author.role IN ('admin','qc'))
-      AND (a.project_id IS NULL OR EXISTS (
+      AND EXISTS (SELECT 1 FROM app_users author WHERE author.id=a.created_by AND author.role IN ('admin','qc','supervisor'))
+      AND (a.audience='ALL' OR a.project_id IS NULL OR EXISTS (
         SELECT 1 FROM user_project_assignments up
         WHERE up.user_id=:uid AND up.project_id=a.project_id
       ))
@@ -2644,18 +2644,18 @@ def _announcement_values():
         raise ValueError("Enter an announcement title and instruction.")
     if priority not in ("NORMAL","IMPORTANT","URGENT") or audience not in ("ALL","PROJECT","SITE","BILLER"):
         raise ValueError("Invalid priority or audience.")
-    if audience=="ALL" and g.user["role"]!="admin":
-        raise ValueError("Only Admin can post to all billers.")
+    if audience=="ALL" and g.user["role"] not in ("admin","supervisor"):
+        raise ValueError("Only Admin or Supervisor can post to all roles.")
     if audience in ("PROJECT","SITE") and not project_id:
         raise ValueError("Select a project for this audience.")
     if audience=="BILLER" and not biller_username:
         raise ValueError("Enter the exact imported biller USERNAME.")
     if site not in (None,"Leyte","Manila"):
         raise ValueError("Select a valid site.")
-    if g.user["role"]=="qc":
+    if g.user["role"] in ("qc","supervisor") and audience!="ALL":
         allowed={int(p["id"]) for p in get_accessible_projects(g.user)}
-        if audience=="ALL" or (audience in ("PROJECT","SITE","BILLER") and (not project_id or project_id not in allowed)):
-            raise ValueError("QC can only post to assigned projects. Select one of your assigned projects.")
+        if audience in ("PROJECT","SITE","BILLER") and (not project_id or project_id not in allowed):
+            raise ValueError("You can only post to your assigned project. Select your assigned project.")
     return {"title":title,"body":body,"priority":priority,"audience":audience,
             "project_id":project_id if audience!="ALL" else None,"site":site,
             "biller_username":biller_username if audience=="BILLER" else None,
@@ -2695,7 +2695,7 @@ def admin_announcement_history():
         rows=conn.execute(text("""SELECT a.*,p.name project_name,u.full_name author_name,u.role author_role
           FROM announcements a LEFT JOIN projects p ON p.id=a.project_id
           LEFT JOIN app_users u ON u.id=a.created_by
-          WHERE u.role IN ('admin','qc')
+          WHERE u.role IN ('admin','qc','supervisor')
           ORDER BY a.is_archived,a.created_at DESC LIMIT 500""")).mappings().all()
     return render_template("admin_announcement_history.html",announcements=rows,db_status="Connected")
 
@@ -2807,8 +2807,8 @@ def announcement_attachment(announcement_id):
 
 @app.post("/notifications/<int:announcement_id>/read")
 def mark_notification_read(announcement_id):
-    if g.user["role"] not in ("biller","qc"): abort(403)
-    visibility=_announcement_visible_sql() if g.user["role"]=="biller" else _qc_announcement_visible_sql()
+    if g.user["role"] not in ("biller","qc","supervisor"): abort(403)
+    visibility=(_announcement_visible_sql() if g.user["role"]=="biller" else _supervisor_announcement_visible_sql() if g.user["role"]=="supervisor" else _qc_announcement_visible_sql())
     params={"id":announcement_id,"uid":g.user["id"]}
     if g.user["role"]=="biller":
         params.update({"username":g.user["biller_username"],"site":g.user["assigned_site"]})
