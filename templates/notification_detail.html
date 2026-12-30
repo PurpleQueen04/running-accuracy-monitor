@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}{{ item.title }} · Notifications{% endblock %}
+{% block content %}
+<section class="page-heading"><div><div class="eyebrow">MY WORKSPACE · MESSAGE</div><h1>{{ item.title }}</h1><p>From {{ item.author_name or 'Admin/QC' }} · {{ item.created_at.strftime('%B %d, %Y') }}</p></div><a class="secondary-button" href="{{ url_for('my_notifications') }}">Back to Inbox</a></section>
+<article class="panel message-detail">
+  <div class="announcement-meta"><span class="priority-pill {{ item.priority|lower }}">{{ item.priority }}</span><span>{{ item.project_name or 'All Billers' }}{% if item.site %} · {{ item.site }}{% endif %}</span>{% if item.expires_at %}<span>Expires {{ item.expires_at.strftime('%b %d, %Y') }}</span>{% endif %}</div>
+  <h2>{{ item.title }}</h2>
+  <div class="announcement-body message-body">{{ item.body }}</div>
+  {% if item.attachment_data %}
+  <div class="message-attachment"><h3>Attachment</h3><a href="{{ url_for('announcement_attachment',announcement_id=item.id) }}" target="_blank" rel="noopener"><img src="{{ url_for('announcement_attachment',announcement_id=item.id) }}" alt="{{ item.attachment_name or 'Announcement image' }}"></a><p><a href="{{ url_for('announcement_attachment',announcement_id=item.id) }}" target="_blank" rel="noopener">Open image in full size</a> · {{ item.attachment_name or 'Attached image' }}</p></div>
+  {% endif %}
+</article>
+<style>.message-detail h2{font-size:20px;margin:20px 0 8px;color:#1e293b}.message-body{font-size:14px;margin:18px 0 24px}.message-attachment{border-top:1px solid #e8edf2;padding-top:16px}.message-attachment h3{font-size:13px}.message-attachment img{display:block;max-width:100%;max-height:620px;object-fit:contain;border:1px solid #e2e8f0;border-radius:10px}.message-attachment p{font-size:12px;color:#64748b}</style>
+{% endblock %}
