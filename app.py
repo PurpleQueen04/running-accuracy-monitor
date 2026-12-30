@@ -375,9 +375,10 @@ def ensure_error_tables(conn):
 
 
 @app.route("/error-records/upload", methods=["GET", "POST"])
-@admin_required
+@staff_required
 def error_records_upload():
-    projects = get_projects()
+    # Admin can upload to any active project; QC is restricted to assigned projects.
+    projects = get_accessible_projects()
     if request.method == "POST":
         project_id = request.form.get("project_id", type=int)
         site = (request.form.get("site") or "").strip()
