@@ -4,7 +4,7 @@
 <section class="page-heading trends-heading">
   <div><div class="eyebrow">PERFORMANCE ANALYTICS</div><h1>Accuracy Trends</h1><p>Track monthly accuracy movement using separate Internal and External workbook data.</p></div>
   <form class="filters trends-filters" method="get">
-    <label>PROJECT<select name="project_id" onchange="this.form.submit()"><option value="">All Projects</option>{% for p in projects %}<option value="{{ p.id }}" {% if project_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>
+    <label>PROJECT<select name="project_id" onchange="this.form.submit()">{% if current_account.role == "admin" %}<option value="">All Projects</option>{% endif %}{% for p in projects %}<option value="{{ p.id }}" {% if project_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>
     <label>SITE<select name="site" onchange="this.form.submit()"><option value="">All Sites</option>{% for s in sites %}<option value="{{ s }}" {% if site == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
     <label>YEAR<select name="year" onchange="this.form.submit()">{% for y in year_options %}<option value="{{ y }}" {% if year == y %}selected{% endif %}>{{ y }}</option>{% endfor %}</select></label>
   </form>

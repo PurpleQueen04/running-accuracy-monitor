@@ -80,6 +80,18 @@ def project_is_accessible(project_id):
     return project_id is not None and any(int(p["id"]) == int(project_id) for p in get_accessible_projects())
 
 
+def resolve_project_selection(projects, project_id):
+    """Keep QC users inside their assignments and avoid an implicit All Projects view."""
+    user = getattr(g, "user", None)
+    if user and user["role"] == "qc" and projects:
+        assigned_ids = {int(project["id"]) for project in projects}
+        if project_id is None:
+            return int(projects[0]["id"])
+        if int(project_id) not in assigned_ids:
+            abort(403)
+    return project_id
+
+
 @app.before_request
 def enforce_login():
     if request.endpoint in ("health","login","setup","logout","static") or not engine:
@@ -570,6 +582,7 @@ def dashboard():
                 conn.execute(text("SELECT 1"))
             db_status = "Connected"
             projects = get_accessible_projects()
+            project_id = resolve_project_selection(projects, project_id)
             if project_id is not None and not project_is_accessible(project_id):
                 abort(403)
             selected_project = next((p for p in projects if p["id"] == project_id), None)
@@ -711,6 +724,7 @@ def running_accuracy():
                 conn.execute(text("SELECT 1"))
             db_status = "Connected"
             projects = get_accessible_projects()
+            project_id = resolve_project_selection(projects, project_id)
             if project_id is not None and not project_is_accessible(project_id):
                 abort(403)
             rows = get_monthly_rows(project_id, year, site)
@@ -869,6 +883,7 @@ def monthly_reports():
     site=request.args.get("site") or None
     if site not in (None,"Leyte","Manila"): site=None
     projects=get_accessible_projects()
+    project_id=resolve_project_selection(projects, project_id)
     if project_id is not None and not project_is_accessible(project_id): abort(403)
     report=None
     db_status="Not configured"
@@ -1003,6 +1018,7 @@ def accuracy_trends():
                 conn.execute(text("SELECT 1"))
                 db_status = "Connected"
                 projects = get_accessible_projects()
+                project_id = resolve_project_selection(projects, project_id)
                 if project_id is not None and not project_is_accessible(project_id):
                     abort(403)
                 project_ids = [int(p["id"]) for p in projects]
@@ -1135,6 +1151,7 @@ def biller_classification():
                 ensure_daily_table(conn)
                 db_status = "Connected"
                 projects = get_accessible_projects()
+                project_id = resolve_project_selection(projects, project_id)
                 if project_id is not None and not project_is_accessible(project_id):
                     abort(403)
                 project_ids = [int(p["id"]) for p in projects]
@@ -1243,6 +1260,7 @@ def accuracy_per_field():
                 conn.execute(text("SELECT 1"))
                 db_status = "Connected"
                 projects = get_accessible_projects()
+                project_id = resolve_project_selection(projects, project_id)
                 if project_id is not None and not project_is_accessible(project_id):
                     abort(403)
                 if project_id is not None:
