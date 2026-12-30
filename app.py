@@ -986,7 +986,7 @@ def accuracy_trends():
             db_status = "Connection error"
     selected_project = next((p for p in projects if p["id"] == project_id), None)
     selected_summary = next((s for s in summaries if s["project_id"] == project_id), None)
-    def series_for(source, metric):
+    def series_for(source, metric, series_color=None):
         output=[]
         chosen=[p for p in projects if project_id is None or int(p["id"]) == project_id]
         for idx,project in enumerate(chosen):
@@ -1004,14 +1004,14 @@ def accuracy_trends():
                     points.append(f"{x:.1f},{y:.1f}")
                     markers.append({"x":f"{x:.1f}","y":f"{y:.1f}","value":f"{value:.2f}","month":month_labels[m-1]})
             if points:
-                output.append({"label":project["name"],"color":palette[idx%len(palette)],
+                output.append({"label":project["name"],"color":series_color or palette[idx%len(palette)],
                                "points":" ".join(points),"markers":markers,"months":month_values,
                                "latest":available_values[-1] if available_values else None})
         return output
     return render_template("accuracy_trends.html",year=year,project_id=project_id,site=site,sites=["Leyte","Manila"],
         projects=projects,selected_project=selected_project,selected_summary=selected_summary,summaries=summaries,
         insights=insights,month_labels=month_labels,internal_series=series_for("INTERNAL","accuracy"),
-        external_wc_series=series_for("EXTERNAL","accuracy"),external_woc_series=series_for("EXTERNAL","accuracy_woc"),
+        external_wc_series=series_for("EXTERNAL","accuracy","#2463eb"),external_woc_series=series_for("EXTERNAL","accuracy_woc","#0f9f91"),
         db_status=db_status,year_options=list(range(current_year-2,current_year+2)))
 
 @app.get("/biller-classification")
