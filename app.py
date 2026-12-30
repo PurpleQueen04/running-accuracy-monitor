@@ -966,6 +966,8 @@ def below_target_billers():
     projects = get_accessible_projects(g.user)
     project_id = request.args.get("project_id", type=int)
     project_id = resolve_project_selection(projects, project_id)
+    if project_id is None and projects:
+        project_id = int(projects[0]["id"])
     if project_id is not None and not project_is_accessible(project_id):
         abort(403)
 
