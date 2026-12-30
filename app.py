@@ -122,7 +122,7 @@ def enforce_login():
             exists = conn.execute(text("SELECT EXISTS(SELECT 1 FROM app_users)")).scalar_one()
         return redirect(url_for("login" if exists else "setup", next=request.path))
     g.user = user
-    if user["role"] == "biller" and request.endpoint not in ("dashboard", "my_error_records", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
+    if user["role"] == "biller" and request.endpoint not in ("dashboard", "my_error_records", "my_daily_accuracy", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
         return redirect(url_for("my_error_records"))
 
 
@@ -781,6 +781,131 @@ def get_monthly_rows(project_id, year, site=None):
         return conn.execute(
             text(query), {"year": year, "project_id": project_id, "site": site}
         ).mappings().all()
+
+
+
+@app.get("/my-daily-accuracy")
+def my_daily_accuracy():
+    if g.user["role"] != "biller":
+        abort(403)
+
+    selected_month = (request.args.get("month") or date.today().strftime("%Y-%m")).strip()
+    try:
+        month_start = date.fromisoformat(selected_month + "-01")
+    except ValueError:
+        month_start = date.today().replace(day=1)
+        selected_month = month_start.strftime("%Y-%m")
+    if month_start.month == 12:
+        month_end = date(month_start.year + 1, 1, 1)
+    else:
+        month_end = date(month_start.year, month_start.month + 1, 1)
+
+    assigned_projects = get_accessible_projects(g.user)
+    project_views = []
+    db_status = "Connected" if engine else "Not configured"
+
+    if engine:
+        try:
+            with engine.begin() as conn:
+                ensure_daily_table(conn)
+                for project in assigned_projects:
+                    records = {}
+                    own_rows = conn.execute(text("""
+                        SELECT work_date, source_type, accuracy_pct, accuracy_woc_pct
+                        FROM daily_biller_accuracy
+                        WHERE project_id=:project_id
+                          AND site=:site
+                          AND lower(btrim(biller_name))=lower(btrim(:biller_username))
+                          AND work_date >= :month_start AND work_date < :month_end
+                        ORDER BY work_date
+                    """), {
+                        "project_id": project["id"],
+                        "site": g.user["assigned_site"],
+                        "biller_username": g.user["biller_username"],
+                        "month_start": month_start,
+                        "month_end": month_end,
+                    }).mappings().all()
+
+                    for source in own_rows:
+                        day = source["work_date"]
+                        item = records.setdefault(day, {
+                            "date": day, "internal": None, "external_wc": None, "external_woc": None
+                        })
+                        if source["source_type"] == "INTERNAL":
+                            item["internal"] = float(source["accuracy_pct"]) if source["accuracy_pct"] is not None else None
+                        elif source["source_type"] == "EXTERNAL":
+                            item["external_wc"] = float(source["accuracy_pct"]) if source["accuracy_pct"] is not None else None
+                            item["external_woc"] = float(source["accuracy_woc_pct"]) if source["accuracy_woc_pct"] is not None else None
+
+                    # ACT external accuracy is imported project-wide, not per biller.
+                    if str(project["name"]).strip().upper() == "ACT":
+                        project_rows = conn.execute(text("""
+                            SELECT work_date, accuracy_pct, accuracy_woc_pct
+                            FROM daily_project_accuracy
+                            WHERE project_id=:project_id AND site=:site
+                              AND source_type='EXTERNAL'
+                              AND work_date >= :month_start AND work_date < :month_end
+                            ORDER BY work_date
+                        """), {
+                            "project_id": project["id"], "site": g.user["assigned_site"],
+                            "month_start": month_start, "month_end": month_end,
+                        }).mappings().all()
+                        for source in project_rows:
+                            item = records.setdefault(source["work_date"], {
+                                "date": source["work_date"], "internal": None,
+                                "external_wc": None, "external_woc": None
+                            })
+                            if item["external_wc"] is None and source["accuracy_pct"] is not None:
+                                item["external_wc"] = float(source["accuracy_pct"])
+                            if item["external_woc"] is None and source["accuracy_woc_pct"] is not None:
+                                item["external_woc"] = float(source["accuracy_woc_pct"])
+
+                    daily_rows = sorted(records.values(), key=lambda row: row["date"])
+                    for row in daily_rows:
+                        row["internal_below"] = row["internal"] is not None and row["internal"] < 97
+                        row["external_wc_below"] = row["external_wc"] is not None and row["external_wc"] < 95
+                        row["external_woc_below"] = row["external_woc"] is not None and row["external_woc"] < 95
+                        row["below"] = row["internal_below"] or row["external_wc_below"] or row["external_woc_below"]
+
+                    latest = {}
+                    for key in ("internal", "external_wc", "external_woc"):
+                        values = [row[key] for row in daily_rows if row[key] is not None]
+                        latest[key] = values[-1] if values else None
+
+                    series_defs = [
+                        ("Internal Accuracy", "internal", "#2f9b72"),
+                        ("External Accuracy · WC", "external_wc", "#4568e8"),
+                        ("External Accuracy · WOC", "external_woc", "#8064d9"),
+                    ]
+                    chart_series = []
+                    if daily_rows:
+                        width = 780 / max(1, len(daily_rows) - 1)
+                        for label, key, color in series_defs:
+                            points = []
+                            for idx, row in enumerate(daily_rows):
+                                value = row[key]
+                                if value is not None:
+                                    x = 60 + idx * width
+                                    y = 190 - (max(0, min(100, value)) * 1.5)
+                                    points.append(f"{x:.1f},{y:.1f}")
+                            if points:
+                                chart_series.append({"label": label, "key": key, "color": color, "points": " ".join(points)})
+
+                    project_views.append({
+                        "name": project["name"], "rows": daily_rows, "latest": latest,
+                        "chart_series": chart_series, "has_data": bool(daily_rows),
+                    })
+        except SQLAlchemyError:
+            db_status = "Connection error"
+
+    return render_template(
+        "biller_daily_accuracy.html",
+        month=selected_month,
+        project_views=project_views,
+        assigned_projects=assigned_projects,
+        site=g.user["assigned_site"],
+        db_status=db_status,
+    )
 
 
 @app.get("/")

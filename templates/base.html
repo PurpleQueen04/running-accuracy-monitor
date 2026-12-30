@@ -17,6 +17,7 @@
     <div class="nav-label">MY WORKSPACE</div>
     <a class="nav-item {% if request.endpoint == 'dashboard' %}active{% endif %}" href="{{ url_for('dashboard') }}">▦ <span>Dashboard</span></a>
     <a class="nav-item {% if request.endpoint == 'my_error_records' %}active{% endif %}" href="{{ url_for('my_error_records') }}">▤ <span>My Error Records</span></a>
+    <a class="nav-item {% if request.endpoint == 'my_daily_accuracy' %}active{% endif %}" href="{{ url_for('my_daily_accuracy') }}">⌁ <span>Daily Accuracy</span></a>
   {% endif %}
     {% if current_account.role != "biller" %}<div class="nav-label">WORKSPACE</div>
     <a class="nav-item {% if request.endpoint == 'dashboard' %}active{% endif %}" href="/">▦ <span>Dashboard</span></a>
