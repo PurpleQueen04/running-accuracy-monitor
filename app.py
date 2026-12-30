@@ -6,7 +6,7 @@ import secrets
 from io import BytesIO
 import zipfile
 import xml.etree.ElementTree as ET
-from flask import Flask, render_template, request, session, redirect, url_for, flash, abort, g
+from flask import Flask, render_template, request, session, redirect, url_for, flash, abort, g, send_file
 from functools import wraps
 from werkzeug.security import generate_password_hash, check_password_hash
 from sqlalchemy import create_engine, text
@@ -2322,6 +2322,9 @@ def ensure_notification_tables(conn):
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
     """))
+    conn.execute(text("ALTER TABLE announcements ADD COLUMN IF NOT EXISTS attachment_data BYTEA"))
+    conn.execute(text("ALTER TABLE announcements ADD COLUMN IF NOT EXISTS attachment_mime VARCHAR(80)"))
+    conn.execute(text("ALTER TABLE announcements ADD COLUMN IF NOT EXISTS attachment_name VARCHAR(255)"))
     conn.execute(text("""
         CREATE TABLE IF NOT EXISTS announcement_reads (
             announcement_id BIGINT NOT NULL REFERENCES announcements(id) ON DELETE CASCADE,
@@ -2367,6 +2370,28 @@ def notification_context():
     return {"unread_notifications":unread_notifications}
 
 
+def _announcement_attachment():
+    upload=request.files.get("attachment")
+    if not upload or not upload.filename:
+        return None
+    filename=os.path.basename(upload.filename).replace("\x00","").strip()
+    raw=upload.read()
+    if not raw:
+        return None
+    if len(raw)>5*1024*1024:
+        raise ValueError("Image attachment must be 5 MB or smaller.")
+    signatures={
+        "image/png": raw.startswith(b"\x89PNG\r\n\x1a\n"),
+        "image/jpeg": raw.startswith(b"\xff\xd8\xff"),
+        "image/gif": raw.startswith((b"GIF87a",b"GIF89a")),
+        "image/webp": len(raw)>=12 and raw[:4]==b"RIFF" and raw[8:12]==b"WEBP",
+    }
+    mime=(upload.mimetype or "").lower()
+    if mime not in signatures or not signatures[mime]:
+        raise ValueError("Attach a valid PNG, JPG, GIF, or WEBP image.")
+    return {"attachment_data":raw,"attachment_mime":mime,"attachment_name":filename[:255]}
+
+
 def _announcement_values():
     title=(request.form.get("title") or "").strip()
     body=(request.form.get("body") or "").strip()
@@ -2408,12 +2433,16 @@ def announcements():
     if request.method=="POST":
         try:
             values=_announcement_values()
+            attachment=_announcement_attachment()
             with engine.begin() as conn:
                 ensure_notification_tables(conn)
                 conn.execute(text("""INSERT INTO announcements
-                  (title,body,priority,audience,project_id,site,biller_username,expires_at,created_by)
-                  VALUES(:title,:body,:priority,:audience,:project_id,:site,:biller_username,:expires_at,:created_by)"""),
-                  {**values,"created_by":g.user["id"]})
+                  (title,body,priority,audience,project_id,site,biller_username,expires_at,created_by,
+                   attachment_data,attachment_mime,attachment_name)
+                  VALUES(:title,:body,:priority,:audience,:project_id,:site,:biller_username,:expires_at,:created_by,
+                   :attachment_data,:attachment_mime,:attachment_name)"""),
+                  {**values,**(attachment or {"attachment_data":None,"attachment_mime":None,"attachment_name":None}),
+                   "created_by":g.user["id"]})
             flash("Announcement posted successfully.","success")
             return redirect(url_for("announcements"))
         except ValueError as exc:
@@ -2442,10 +2471,18 @@ def edit_announcement(announcement_id):
     if request.method=="POST":
         try:
             values=_announcement_values()
+            attachment=_announcement_attachment()
             with engine.begin() as conn:
-                conn.execute(text("""UPDATE announcements SET title=:title,body=:body,priority=:priority,
-                  audience=:audience,project_id=:project_id,site=:site,biller_username=:biller_username,
-                  expires_at=:expires_at,updated_at=NOW() WHERE id=:id"""),{**values,"id":announcement_id})
+                if attachment:
+                    conn.execute(text("""UPDATE announcements SET title=:title,body=:body,priority=:priority,
+                      audience=:audience,project_id=:project_id,site=:site,biller_username=:biller_username,
+                      expires_at=:expires_at,attachment_data=:attachment_data,attachment_mime=:attachment_mime,
+                      attachment_name=:attachment_name,updated_at=NOW() WHERE id=:id"""),
+                      {**values,**attachment,"id":announcement_id})
+                else:
+                    conn.execute(text("""UPDATE announcements SET title=:title,body=:body,priority=:priority,
+                      audience=:audience,project_id=:project_id,site=:site,biller_username=:biller_username,
+                      expires_at=:expires_at,updated_at=NOW() WHERE id=:id"""),{**values,"id":announcement_id})
             flash("Announcement updated.","success")
             return redirect(url_for("announcements"))
         except ValueError as exc:
@@ -2479,6 +2516,45 @@ def my_notifications():
           WHERE """ + _announcement_visible_sql() + """ ORDER BY a.created_at DESC"""),
           {"uid":g.user["id"],"username":g.user["biller_username"],"site":g.user["assigned_site"]}).mappings().all()
     return render_template("my_notifications.html",notifications=rows,db_status="Connected")
+
+
+@app.get("/notifications/<int:announcement_id>")
+def notification_detail(announcement_id):
+    if g.user["role"]!="biller": abort(403)
+    with engine.begin() as conn:
+        ensure_notification_tables(conn)
+        item=conn.execute(text("""SELECT a.*,p.name project_name,u.full_name author_name
+          FROM announcements a LEFT JOIN projects p ON p.id=a.project_id
+          LEFT JOIN app_users u ON u.id=a.created_by
+          WHERE a.id=:id AND """ + _announcement_visible_sql()),
+          {"id":announcement_id,"uid":g.user["id"],"username":g.user["biller_username"],
+           "site":g.user["assigned_site"]}).mappings().first()
+        if not item: abort(404)
+        conn.execute(text("""INSERT INTO announcement_reads(announcement_id,user_id)
+          VALUES(:aid,:uid) ON CONFLICT(announcement_id,user_id) DO NOTHING"""),
+          {"aid":announcement_id,"uid":g.user["id"]})
+    return render_template("notification_detail.html",item=item,db_status="Connected")
+
+
+@app.get("/announcements/<int:announcement_id>/attachment")
+def announcement_attachment(announcement_id):
+    with engine.begin() as conn:
+        ensure_notification_tables(conn)
+        if g.user["role"]=="biller":
+            row=conn.execute(text("""SELECT a.attachment_data,a.attachment_mime,a.attachment_name
+              FROM announcements a WHERE a.id=:id AND """ + _announcement_visible_sql()),
+              {"id":announcement_id,"uid":g.user["id"],"username":g.user["biller_username"],
+               "site":g.user["assigned_site"]}).mappings().first()
+        else:
+            row=conn.execute(text("""SELECT a.attachment_data,a.attachment_mime,a.attachment_name
+              FROM announcements a WHERE a.id=:id AND
+              (:admin OR a.created_by=:uid OR a.project_id IN
+                (SELECT project_id FROM user_project_assignments WHERE user_id=:uid))"""),
+              {"id":announcement_id,"admin":g.user["role"]=="admin","uid":g.user["id"]}).mappings().first()
+    if not row or not row["attachment_data"]: abort(404)
+    return send_file(BytesIO(bytes(row["attachment_data"])),mimetype=row["attachment_mime"],
+                     download_name=row["attachment_name"] or "announcement-image",as_attachment=False,
+                     max_age=300)
 
 
 @app.post("/notifications/<int:announcement_id>/read")
