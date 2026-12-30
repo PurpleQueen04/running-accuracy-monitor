@@ -19,7 +19,7 @@
         <tr>
           <th>Project / Site</th><th>Billed Date</th><th>PRO</th><th>Source</th>
           <th>Audit Type</th><th>Field</th><th>Error Details</th>
-          <th>QC Verification</th><th>QC Explanation</th><th>My Response</th><th>Action</th>
+          <th>My Verified Error</th><th>QC Verified</th><th>QC Explanation</th><th>My Response</th><th>Action</th>
         </tr>
       </thead>
       <tbody>
@@ -32,6 +32,7 @@
           <td>{{ r.audit_type or "—" }}</td>
           <td>{{ r.zb_field or "—" }}</td>
           <td>{{ r.error_details or "—" }}</td>
+          <td>{{ r.biller_verified_error or "PENDING" }}</td>
           <td>{{ r.verified_error or "PENDING" }}</td>
           <td>{{ r.qc_explanation or "—" }}</td>
           <td class="biller-response-preview">{{ r.biller_comment or "No response yet" }}</td>
@@ -41,6 +42,7 @@
               type="button"
               data-record-id="{{ r.id }}"
               data-comment="{{ r.biller_comment or '' }}"
+              data-biller-verified="{{ r.biller_verified_error or 'PENDING' }}"
               data-pro="{{ r.pro or '—' }}"
               data-error-details="{{ r.error_details or r.zb_field or '—' }}"
               onclick="openBillerResponse(this)">
@@ -49,7 +51,7 @@
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="11">No Error Records found for your assigned USERNAME, project, and site.</td></tr>
+        <tr><td colspan="12">No Error Records found for your assigned USERNAME, project, and site.</td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -71,6 +73,12 @@
       <div><span>PRO</span><strong id="biller-response-pro">—</strong></div>
       <div><span>ERROR DETAILS</span><p id="biller-response-error-details">—</p></div>
     </section>
+    <label for="biller-response-verified">Verified Error</label>
+    <select id="biller-response-verified" name="biller_verified_error" required>
+      <option value="PENDING">PENDING</option>
+      <option value="Y">Y</option>
+      <option value="N">N</option>
+    </select>
     <label for="biller-response-text">Your Explanation</label>
     <textarea id="biller-response-text" name="biller_comment" rows="6" required maxlength="5000" placeholder="Type your explanation here..."></textarea>
     <div class="biller-response-dialog-actions">
@@ -96,17 +104,18 @@
     vertical-align: top;
   }
   .biller-error-table th { font-size: 10px; }
-  .biller-error-table th:nth-child(1), .biller-error-table td:nth-child(1) { width: 9%; }
-  .biller-error-table th:nth-child(2), .biller-error-table td:nth-child(2) { width: 8%; }
-  .biller-error-table th:nth-child(3), .biller-error-table td:nth-child(3) { width: 9%; }
-  .biller-error-table th:nth-child(4), .biller-error-table td:nth-child(4) { width: 6%; }
-  .biller-error-table th:nth-child(5), .biller-error-table td:nth-child(5) { width: 7%; }
-  .biller-error-table th:nth-child(6), .biller-error-table td:nth-child(6) { width: 7%; }
-  .biller-error-table th:nth-child(7), .biller-error-table td:nth-child(7) { width: 13%; }
-  .biller-error-table th:nth-child(8), .biller-error-table td:nth-child(8) { width: 8%; }
-  .biller-error-table th:nth-child(9), .biller-error-table td:nth-child(9) { width: 12%; }
-  .biller-error-table th:nth-child(10), .biller-error-table td:nth-child(10) { width: 11%; }
-  .biller-error-table th:nth-child(11), .biller-error-table td:nth-child(11) { width: 10%; }
+  .biller-error-table th:nth-child(1), .biller-error-table td:nth-child(1) { width: 8%; }
+  .biller-error-table th:nth-child(2), .biller-error-table td:nth-child(2) { width: 7%; }
+  .biller-error-table th:nth-child(3), .biller-error-table td:nth-child(3) { width: 8%; }
+  .biller-error-table th:nth-child(4), .biller-error-table td:nth-child(4) { width: 5%; }
+  .biller-error-table th:nth-child(5), .biller-error-table td:nth-child(5) { width: 6%; }
+  .biller-error-table th:nth-child(6), .biller-error-table td:nth-child(6) { width: 6%; }
+  .biller-error-table th:nth-child(7), .biller-error-table td:nth-child(7) { width: 11%; }
+  .biller-error-table th:nth-child(8), .biller-error-table td:nth-child(8) { width: 7%; }
+  .biller-error-table th:nth-child(9), .biller-error-table td:nth-child(9) { width: 7%; }
+  .biller-error-table th:nth-child(10), .biller-error-table td:nth-child(10) { width: 10%; }
+  .biller-error-table th:nth-child(11), .biller-error-table td:nth-child(11) { width: 11%; }
+  .biller-error-table th:nth-child(12), .biller-error-table td:nth-child(12) { width: 14%; }
   .biller-response-preview { white-space: normal; overflow-wrap: anywhere; }
   .biller-response-button { display: block; width: 100%; min-width: 0; padding: 6px 4px; font-size: 10px; line-height: 1.25; white-space: normal; }
   @media (max-width: 1100px) {
@@ -133,6 +142,7 @@
   .biller-response-dialog-header p { margin:0; color:#718096; font-size:13px; }
   .biller-response-dialog label { font-weight:600; font-size:13px; }
   .biller-response-dialog textarea { width:100%; min-height:140px; resize:vertical; box-sizing:border-box; }
+  .biller-response-dialog select { width:100%; }
   .biller-response-dialog-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:4px; }
   .biller-response-close { border:0; background:transparent; font-size:26px; line-height:1; cursor:pointer; color:#718096; }
   @media (max-width: 640px) {
@@ -145,6 +155,7 @@
     const dialog = document.getElementById("biller-response-dialog");
     document.getElementById("biller-response-record-id").value = button.dataset.recordId;
     document.getElementById("biller-response-text").value = button.dataset.comment || "";
+    document.getElementById("biller-response-verified").value = button.dataset.billerVerified || "PENDING";
     document.getElementById("biller-response-pro").textContent = button.dataset.pro || "—";
     document.getElementById("biller-response-error-details").textContent = button.dataset.errorDetails || "—";
     dialog.showModal();
