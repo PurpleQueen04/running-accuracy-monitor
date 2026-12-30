@@ -2742,7 +2742,7 @@ def my_notifications():
 
 @app.get("/notifications/<int:announcement_id>")
 def notification_detail(announcement_id):
-    if g.user["role"] not in ("biller","qc"): abort(403)
+    if g.user["role"] not in ("biller","qc","supervisor"): abort(403)
     visibility=(_announcement_visible_sql() if g.user["role"]=="biller" else _supervisor_announcement_visible_sql() if g.user["role"]=="supervisor" else _qc_announcement_visible_sql())
     params={"id":announcement_id,"uid":g.user["id"]}
     if g.user["role"]=="biller":
@@ -2765,7 +2765,7 @@ def announcement_attachment(announcement_id):
     with engine.begin() as conn:
         ensure_notification_tables(conn)
         if g.user["role"] in ("biller","qc","supervisor"):
-            visibility=_announcement_visible_sql() if g.user["role"]=="biller" else _qc_announcement_visible_sql()
+            visibility=(_announcement_visible_sql() if g.user["role"]=="biller" else _supervisor_announcement_visible_sql() if g.user["role"]=="supervisor" else _qc_announcement_visible_sql())
             params={"id":announcement_id,"uid":g.user["id"]}
             if g.user["role"]=="biller":
                 params.update({"username":g.user["biller_username"],"site":g.user["assigned_site"]})
