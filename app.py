@@ -581,8 +581,8 @@ def dashboard():
                 "disputes": sum(number(r["disputes"]) for group in total_rows for r in group),
             }
 
-            # Accuracy trend: one project's three accuracy measures when selected;
-            # otherwise, one External WC line per project to avoid invalid averaging.
+            # Keep the existing per-project trend lines and add monthly hover markers.
+            # Each marker tooltip reports all three source metrics for that project/month.
             palette = ["#4568e8", "#8064d9", "#2d9eb5", "#d18a35", "#2f9b72", "#c65b78"]
             if selected_project:
                 chart_rows = selected_rows
@@ -593,28 +593,47 @@ def dashboard():
                 ]
                 for label, key, color in definitions:
                     values = {int(r["report_month"]): number(r[key]) for r in chart_rows if r.get(key) is not None}
-                    points = []
+                    points, markers = [], []
                     for month_num, value in sorted(values.items()):
                         x = 36 + (month_num - 1) * 62
                         y = 150 - (max(0, min(100, value)) * 1.35)
                         points.append(f"{x:.1f},{y:.1f}")
+                        month_row = next((r for r in chart_rows if int(r["report_month"]) == month_num), {})
+                        tooltip_values = [
+                            ("Internal Accuracy", month_row.get("internal_accuracy")),
+                            ("External Accuracy - WC", month_row.get("external_accuracy_wc")),
+                            ("External Accuracy - WOC", month_row.get("external_accuracy_woc")),
+                        ]
+                        tooltip = [f"{month_labels[month_num-1]}"]
+                        tooltip.extend(f"{name}: {float(v):.2f}%" if v is not None else f"{name}: No data"
+                                       for name, v in tooltip_values)
+                        markers.append({"x": f"{x:.1f}", "y": f"{y:.1f}", "title": " | ".join(tooltip)})
                     if points:
-                        trend_series.append({"label": label, "color": color, "points": " ".join(points)})
+                        trend_series.append({"label": label, "color": color, "points": " ".join(points), "markers": markers})
             else:
                 for index, project in enumerate(projects):
                     chart_rows = get_monthly_rows(project["id"], year, site)
                     values = {int(r["report_month"]): number(r["external_accuracy_wc"])
                               for r in chart_rows if r.get("external_accuracy_wc") is not None}
-                    points = []
+                    points, markers = [], []
                     for month_num, value in sorted(values.items()):
                         x = 36 + (month_num - 1) * 62
                         y = 150 - (max(0, min(100, value)) * 1.35)
                         points.append(f"{x:.1f},{y:.1f}")
+                        month_row = next((r for r in chart_rows if int(r["report_month"]) == month_num), {})
+                        tooltip_values = [
+                            ("Internal Accuracy", month_row.get("internal_accuracy")),
+                            ("External Accuracy - WC", month_row.get("external_accuracy_wc")),
+                            ("External Accuracy - WOC", month_row.get("external_accuracy_woc")),
+                        ]
+                        tooltip = [f"{month_labels[month_num-1]}"]
+                        tooltip.extend(f"{name}: {float(v):.2f}%" if v is not None else f"{name}: No data"
+                                       for name, v in tooltip_values)
+                        markers.append({"x": f"{x:.1f}", "y": f"{y:.1f}", "title": " | ".join(tooltip)})
                     if points:
                         trend_series.append({
-                            "label": project["name"],
-                            "color": palette[index % len(palette)],
-                            "points": " ".join(points),
+                            "label": project["name"], "color": palette[index % len(palette)],
+                            "points": " ".join(points), "markers": markers,
                         })
 
             for summary in comparison_rows:
