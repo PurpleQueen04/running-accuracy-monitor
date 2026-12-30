@@ -2517,29 +2517,34 @@ def archive_announcement(announcement_id):
 
 @app.get("/notifications")
 def my_notifications():
-    if g.user["role"]!="biller": abort(403)
+    if g.user["role"] not in ("biller","qc"): abort(403)
+    visibility=_announcement_visible_sql() if g.user["role"]=="biller" else _qc_announcement_visible_sql()
+    params={"uid":g.user["id"]}
+    if g.user["role"]=="biller":
+        params.update({"username":g.user["biller_username"],"site":g.user["assigned_site"]})
     with engine.begin() as conn:
         ensure_notification_tables(conn)
         rows=conn.execute(text("""SELECT a.*,p.name project_name,u.full_name author_name,
           (r.read_at IS NOT NULL) is_read FROM announcements a
           LEFT JOIN projects p ON p.id=a.project_id LEFT JOIN app_users u ON u.id=a.created_by
           LEFT JOIN announcement_reads r ON r.announcement_id=a.id AND r.user_id=:uid
-          WHERE """ + _announcement_visible_sql() + """ ORDER BY a.created_at DESC"""),
-          {"uid":g.user["id"],"username":g.user["biller_username"],"site":g.user["assigned_site"]}).mappings().all()
+          WHERE """ + visibility + """ ORDER BY a.created_at DESC"""),params).mappings().all()
     return render_template("my_notifications.html",notifications=rows,db_status="Connected")
 
 
 @app.get("/notifications/<int:announcement_id>")
 def notification_detail(announcement_id):
-    if g.user["role"]!="biller": abort(403)
+    if g.user["role"] not in ("biller","qc"): abort(403)
+    visibility=_announcement_visible_sql() if g.user["role"]=="biller" else _qc_announcement_visible_sql()
+    params={"id":announcement_id,"uid":g.user["id"]}
+    if g.user["role"]=="biller":
+        params.update({"username":g.user["biller_username"],"site":g.user["assigned_site"]})
     with engine.begin() as conn:
         ensure_notification_tables(conn)
         item=conn.execute(text("""SELECT a.*,p.name project_name,u.full_name author_name
           FROM announcements a LEFT JOIN projects p ON p.id=a.project_id
           LEFT JOIN app_users u ON u.id=a.created_by
-          WHERE a.id=:id AND """ + _announcement_visible_sql()),
-          {"id":announcement_id,"uid":g.user["id"],"username":g.user["biller_username"],
-           "site":g.user["assigned_site"]}).mappings().first()
+          WHERE a.id=:id AND """ + visibility),params).mappings().first()
         if not item: abort(404)
         conn.execute(text("""INSERT INTO announcement_reads(announcement_id,user_id)
           VALUES(:aid,:uid) ON CONFLICT(announcement_id,user_id) DO NOTHING"""),
@@ -2551,11 +2556,13 @@ def notification_detail(announcement_id):
 def announcement_attachment(announcement_id):
     with engine.begin() as conn:
         ensure_notification_tables(conn)
-        if g.user["role"]=="biller":
+        if g.user["role"] in ("biller","qc"):
+            visibility=_announcement_visible_sql() if g.user["role"]=="biller" else _qc_announcement_visible_sql()
+            params={"id":announcement_id,"uid":g.user["id"]}
+            if g.user["role"]=="biller":
+                params.update({"username":g.user["biller_username"],"site":g.user["assigned_site"]})
             row=conn.execute(text("""SELECT a.attachment_data,a.attachment_mime,a.attachment_name
-              FROM announcements a WHERE a.id=:id AND """ + _announcement_visible_sql()),
-              {"id":announcement_id,"uid":g.user["id"],"username":g.user["biller_username"],
-               "site":g.user["assigned_site"]}).mappings().first()
+              FROM announcements a WHERE a.id=:id AND """ + visibility),params).mappings().first()
         else:
             row=conn.execute(text("""SELECT a.attachment_data,a.attachment_mime,a.attachment_name
               FROM announcements a WHERE a.id=:id AND
@@ -2570,11 +2577,15 @@ def announcement_attachment(announcement_id):
 
 @app.post("/notifications/<int:announcement_id>/read")
 def mark_notification_read(announcement_id):
-    if g.user["role"]!="biller": abort(403)
+    if g.user["role"] not in ("biller","qc"): abort(403)
+    visibility=_announcement_visible_sql() if g.user["role"]=="biller" else _qc_announcement_visible_sql()
+    params={"id":announcement_id,"uid":g.user["id"]}
+    if g.user["role"]=="biller":
+        params.update({"username":g.user["biller_username"],"site":g.user["assigned_site"]})
     with engine.begin() as conn:
         ensure_notification_tables(conn)
-        visible=conn.execute(text("SELECT a.id FROM announcements a WHERE a.id=:id AND " + _announcement_visible_sql()),
-          {"id":announcement_id,"uid":g.user["id"],"username":g.user["biller_username"],"site":g.user["assigned_site"]}).scalar_one_or_none()
+        visible=conn.execute(text("SELECT a.id FROM announcements a WHERE a.id=:id AND " + visibility),
+          params).scalar_one_or_none()
         if not visible: abort(404)
         conn.execute(text("""INSERT INTO announcement_reads(announcement_id,user_id) VALUES(:aid,:uid)
           ON CONFLICT(announcement_id,user_id) DO NOTHING"""),{"aid":announcement_id,"uid":g.user["id"]})
