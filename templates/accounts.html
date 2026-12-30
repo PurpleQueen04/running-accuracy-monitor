@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Account Management · Running Accuracy Monitor{% endblock %}
 {% block content %}
-<section class="page-heading"><div><div class="eyebrow">ACCESS CONTROL</div><h1>Account Management</h1><p>Create accounts, manage roles, and assign QC project access.</p></div></section>
+<section class="page-heading"><div><div class="eyebrow">ACCESS CONTROL</div><h1>Account Management</h1><p>Create accounts, manage roles, and assign project access for QC and Billers.</p></div></section>
 {% with messages = get_flashed_messages(with_categories=true) %}{% for category,message in messages %}<div class="notice notice-{{ category }}">{{ message }}</div>{% endfor %}{% endwith %}
-<section class="panel account-panel"><div class="panel-heading"><div><h2>Add Account</h2><p>Admin accounts access all active projects. QC accounts need project assignments.</p></div></div>
-<form method="post" class="account-form"><label>FULL NAME<input name="full_name" required></label><label>USERNAME<input name="username" required></label><label>ROLE<select name="role"><option value="qc">QC</option><option value="admin">Admin</option></select></label><label>TEMPORARY PASSWORD<input type="password" name="password" minlength="10" required></label>
-<fieldset><legend>ASSIGN PROJECTS (QC ONLY)</legend>{% for p in projects %}<label class="check-label"><input type="checkbox" name="project_ids" value="{{ p.id }}"> {{ p.name }}</label>{% endfor %}</fieldset><button class="primary-button" type="submit">Create Account</button></form></section>
+<section class="panel account-panel"><div class="panel-heading"><div><h2>Add Account</h2><p>Admin accounts access all active projects. QC and Biller accounts need project assignments.</p></div></div>
+<form method="post" class="account-form"><label>FULL NAME<input name="full_name" required></label><label>USERNAME<input name="username" required></label><label>ROLE<select name="role"><option value="qc">QC</option><option value="biller">Biller</option><option value="admin">Admin</option></select></label><label>TEMPORARY PASSWORD<input type="password" name="password" minlength="10" required></label>
+<label>ERROR WORKBOOK USERNAME (BILLER ONLY)<input name="biller_username" placeholder="Exact USERNAME value from ERROR workbook"></label><label>SITE (BILLER ONLY)<select name="assigned_site"><option value="">Select site</option><option value="Leyte">Leyte</option><option value="Manila">Manila</option></select></label><fieldset><legend>ASSIGN PROJECTS (QC / BILLER)</legend>{% for p in projects %}<label class="check-label"><input type="checkbox" name="project_ids" value="{{ p.id }}"> {{ p.name }}</label>{% endfor %}</fieldset><button class="primary-button" type="submit">Create Account</button></form></section>
 <section class="panel account-panel"><div class="panel-heading"><div><h2>Existing Accounts</h2><p>One row per account. Select EDIT to manage details.</p></div></div>
 <div class="account-list">
 {% for u in users %}
@@ -20,9 +20,9 @@
         <form method="post" action="{{ url_for('update_account',user_id=u.id) }}" class="account-edit-form">
           <div class="account-form">
             <label>FULL NAME<input name="full_name" value="{{ u.full_name }}" required></label>
-            <label>ROLE<select name="role"><option value="qc" {% if u.role=='qc' %}selected{% endif %}>QC</option><option value="admin" {% if u.role=='admin' %}selected{% endif %}>Admin</option></select></label>
+            <label>ROLE<select name="role"><option value="qc" {% if u.role=='qc' %}selected{% endif %}>QC</option><option value="biller" {% if u.role=='biller' %}selected{% endif %}>Biller</option><option value="admin" {% if u.role=='admin' %}selected{% endif %}>Admin</option></select></label>
             <label>RESET PASSWORD<input type="password" name="password" minlength="10" placeholder="Leave blank to keep"></label>
-            <fieldset><legend>QC PROJECT ASSIGNMENTS</legend>{% for p in projects %}<label class="check-label"><input type="checkbox" name="project_ids" value="{{ p.id }}" {% if p.id in u.project_ids %}checked{% endif %}> {{ p.name }}</label>{% endfor %}</fieldset>
+            <label>ERROR WORKBOOK USERNAME (BILLER ONLY)<input name="biller_username" value="{{ u.biller_username or '' }}" placeholder="Exact USERNAME value from ERROR workbook"></label><label>SITE (BILLER ONLY)<select name="assigned_site"><option value="">Select site</option><option value="Leyte" {% if u.assigned_site=='Leyte' %}selected{% endif %}>Leyte</option><option value="Manila" {% if u.assigned_site=='Manila' %}selected{% endif %}>Manila</option></select></label><fieldset><legend>PROJECT ASSIGNMENTS (QC / BILLER)</legend>{% for p in projects %}<label class="check-label"><input type="checkbox" name="project_ids" value="{{ p.id }}" {% if p.id in u.project_ids %}checked{% endif %}> {{ p.name }}</label>{% endfor %}</fieldset>
             <button class="primary-button" type="submit">Save Changes</button>
           </div>
         </form>

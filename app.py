@@ -37,12 +37,30 @@ def ensure_auth_tables(conn):
         CREATE TABLE IF NOT EXISTS app_users (
             id BIGSERIAL PRIMARY KEY, username VARCHAR(80) NOT NULL UNIQUE,
             full_name VARCHAR(160) NOT NULL, password_hash TEXT NOT NULL,
-            role VARCHAR(10) NOT NULL CHECK (role IN ('admin','qc')),
+            role VARCHAR(10) NOT NULL CHECK (role IN ('admin','qc','biller')),
             is_active BOOLEAN NOT NULL DEFAULT TRUE,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
     """))
+    conn.execute(text("""
+        DO $migration$
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname='app_users_role_check'
+                  AND pg_get_constraintdef(oid) NOT LIKE '%biller%'
+            ) THEN
+                ALTER TABLE app_users DROP CONSTRAINT app_users_role_check;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='app_users_role_check') THEN
+                ALTER TABLE app_users ADD CONSTRAINT app_users_role_check
+                CHECK (role IN ('admin','qc','biller'));
+            END IF;
+        END $migration$;
+    """))
+    conn.execute(text("ALTER TABLE app_users ADD COLUMN IF NOT EXISTS biller_username VARCHAR(120)"))
+    conn.execute(text("ALTER TABLE app_users ADD COLUMN IF NOT EXISTS assigned_site VARCHAR(20)"))
     conn.execute(text("""
         CREATE TABLE IF NOT EXISTS user_project_assignments (
             user_id BIGINT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
@@ -57,7 +75,7 @@ def current_user():
         return None
     with engine.begin() as conn:
         ensure_auth_tables(conn)
-        return conn.execute(text("SELECT id,username,full_name,role,is_active FROM app_users WHERE id=:id"),
+        return conn.execute(text("SELECT id,username,full_name,role,is_active,biller_username,assigned_site FROM app_users WHERE id=:id"),
                              {"id":session["user_id"]}).mappings().first()
 
 
@@ -83,7 +101,7 @@ def project_is_accessible(project_id):
 def resolve_project_selection(projects, project_id):
     """Keep QC users inside their assignments and avoid an implicit All Projects view."""
     user = getattr(g, "user", None)
-    if user and user["role"] == "qc" and projects:
+    if user and user["role"] in ("qc", "biller") and projects:
         assigned_ids = {int(project["id"]) for project in projects}
         if project_id is None:
             return int(projects[0]["id"])
@@ -104,6 +122,8 @@ def enforce_login():
             exists = conn.execute(text("SELECT EXISTS(SELECT 1 FROM app_users)")).scalar_one()
         return redirect(url_for("login" if exists else "setup", next=request.path))
     g.user = user
+    if user["role"] == "biller" and request.endpoint != "my_error_records":
+        return redirect(url_for("my_error_records"))
 
 
 @app.context_processor
@@ -189,7 +209,11 @@ def accounts():
         role=(request.form.get("role") or "qc").strip().lower()
         password=request.form.get("password") or ""
         project_ids=sorted({int(x) for x in request.form.getlist("project_ids") if x.isdigit()})
-        if not username or not full_name or role not in ("admin","qc") or len(password)<10:
+        biller_username=(request.form.get("biller_username") or "").strip()
+        assigned_site=(request.form.get("assigned_site") or "").strip()
+        if assigned_site not in ("", "Leyte", "Manila"):
+            assigned_site=""
+        if not username or not full_name or role not in ("admin","qc","biller") or len(password)<10:
             flash("Complete the account details. Password must be at least 10 characters.","error")
         elif role=="admin" and project_ids:
             flash("Admin accounts automatically access all active projects.","error")
@@ -201,9 +225,16 @@ def accounts():
                                        {"ids":project_ids}).scalars().all() if project_ids else []
                     if len(valid)!=len(project_ids):
                         raise ValueError("One or more selected projects are invalid.")
-                    uid=conn.execute(text("INSERT INTO app_users(username,full_name,password_hash,role) VALUES (:u,:n,:p,:r) RETURNING id"),
-                                     {"u":username,"n":full_name,"p":generate_password_hash(password),"r":role}).scalar_one()
-                    if role=="qc":
+                    if role == "biller" and (not biller_username or not project_ids or not assigned_site):
+                        raise ValueError("Biller accounts require the exact ERROR workbook USERNAME, at least one project, and a site.")
+                    if role != "biller":
+                        biller_username, assigned_site = None, None
+                    uid=conn.execute(text("""INSERT INTO app_users
+                        (username,full_name,password_hash,role,biller_username,assigned_site)
+                        VALUES (:u,:n,:p,:r,:bu,:site) RETURNING id"""),
+                        {"u":username,"n":full_name,"p":generate_password_hash(password),"r":role,
+                         "bu":biller_username,"site":assigned_site}).scalar_one()
+                    if role in ("qc","biller"):
                         for pid in project_ids:
                             conn.execute(text("INSERT INTO user_project_assignments(user_id,project_id) VALUES (:u,:p)"),{"u":uid,"p":pid})
                 flash("Account created.","success")
@@ -214,7 +245,7 @@ def accounts():
     with engine.begin() as conn:
         ensure_auth_tables(conn)
         users=conn.execute(text("""
-            SELECT u.id,u.username,u.full_name,u.role,u.is_active,
+            SELECT u.id,u.username,u.full_name,u.role,u.is_active,u.biller_username,u.assigned_site,
               COALESCE(array_agg(p.id) FILTER (WHERE p.id IS NOT NULL),ARRAY[]::BIGINT[]) AS project_ids
             FROM app_users u LEFT JOIN user_project_assignments a ON a.user_id=u.id
             LEFT JOIN projects p ON p.id=a.project_id GROUP BY u.id ORDER BY u.created_at
@@ -229,7 +260,11 @@ def update_account(user_id):
     role=(request.form.get("role") or "qc").strip().lower()
     password=request.form.get("password") or ""
     project_ids=sorted({int(x) for x in request.form.getlist("project_ids") if x.isdigit()})
-    if not full_name or role not in ("admin","qc") or (password and len(password)<10) or (role=="admin" and project_ids):
+    biller_username=(request.form.get("biller_username") or "").strip()
+    assigned_site=(request.form.get("assigned_site") or "").strip()
+    if assigned_site not in ("", "Leyte", "Manila"):
+        assigned_site=""
+    if not full_name or role not in ("admin","qc","biller") or (password and len(password)<10) or (role=="admin" and project_ids) or (role=="biller" and (not biller_username or not project_ids or not assigned_site)):
         flash("Invalid account details or assignments.","error")
         return redirect(url_for("accounts"))
     try:
@@ -246,13 +281,14 @@ def update_account(user_id):
             if len(valid)!=len(project_ids):
                 raise ValueError("One or more selected projects are invalid.")
             conn.execute(text("""
-                UPDATE app_users SET full_name=:n,role=:r,
+                UPDATE app_users SET full_name=:n,role=:r,biller_username=:bu,assigned_site=:site,
                 password_hash=CASE WHEN :has_password THEN :hash ELSE password_hash END,
                 updated_at=NOW() WHERE id=:id
-            """),{"n":full_name,"r":role,"has_password":bool(password),
+            """),{"n":full_name,"r":role,"bu":biller_username if role=="biller" else None,
+                  "site":assigned_site if role=="biller" else None,"has_password":bool(password),
                   "hash":generate_password_hash(password) if password else None,"id":user_id})
             conn.execute(text("DELETE FROM user_project_assignments WHERE user_id=:id"),{"id":user_id})
-            if role=="qc":
+            if role in ("qc","biller"):
                 for pid in project_ids:
                     conn.execute(text("INSERT INTO user_project_assignments(user_id,project_id) VALUES (:u,:p)"),{"u":user_id,"p":pid})
         flash("Account updated. Blank password keeps the current password.","success")
@@ -302,6 +338,179 @@ def delete_account(user_id):
         conn.execute(text("DELETE FROM app_users WHERE id=:id"),{"id":user_id})
     flash("Account deleted. Existing imported records are preserved.","success")
     return redirect(url_for("accounts"))
+
+
+
+def staff_required(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        if not getattr(g, "user", None) or g.user["role"] not in ("admin", "qc"):
+            abort(403)
+        return fn(*args, **kwargs)
+    return wrapped
+
+
+def ensure_error_tables(conn):
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS error_records (
+          id BIGSERIAL PRIMARY KEY, record_key VARCHAR(64) UNIQUE NOT NULL,
+          billed_date DATE, source VARCHAR(120), audit_type VARCHAR(120),
+          biller_name VARCHAR(160), username VARCHAR(120) NOT NULL,
+          id_number VARCHAR(80), auditor VARCHAR(160), pro VARCHAR(120) NOT NULL,
+          zb_field VARCHAR(160), error_details TEXT,
+          project_id BIGINT NOT NULL REFERENCES projects(id), site VARCHAR(20) NOT NULL,
+          verified_error VARCHAR(12) NOT NULL DEFAULT '', qc_explanation TEXT,
+          qc_name VARCHAR(160), imported_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    """))
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS biller_error_responses (
+          id BIGSERIAL PRIMARY KEY, error_record_id BIGINT NOT NULL REFERENCES error_records(id) ON DELETE CASCADE,
+          biller_username VARCHAR(120) NOT NULL, biller_comment TEXT NOT NULL,
+          submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE(error_record_id)
+        )
+    """))
+
+
+@app.route("/error-records/upload", methods=["GET", "POST"])
+@admin_required
+def error_records_upload():
+    projects = get_projects()
+    if request.method == "POST":
+        project_id = request.form.get("project_id", type=int)
+        site = (request.form.get("site") or "").strip()
+        upload = request.files.get("file")
+        if not any(int(p["id"]) == project_id for p in projects) or site not in ("Leyte", "Manila") or not upload or not upload.filename:
+            flash("Select a project, site, and ERROR workbook.", "error")
+            return redirect(url_for("error_records_upload"))
+        try:
+            filename = (upload.filename or "").lower()
+            raw = upload.read()
+            if filename.endswith(".xlsx"):
+                from openpyxl import load_workbook
+                wb = load_workbook(BytesIO(raw), read_only=True, data_only=True)
+                sheets = [(ws.title, list(ws.iter_rows(values_only=True))) for ws in wb.worksheets]
+                wb.close()
+            elif filename.endswith(".ods"):
+                sheets = read_ods_stream(raw)
+            else:
+                raise ValueError("Only .xlsx and .ods ERROR workbooks are supported.")
+            selected = None
+            for sheet_name, sheet_rows in sheets:
+                for row_index, row in enumerate(sheet_rows[:30]):
+                    headers = [normalized_header(v) for v in (row or [])]
+                    has_user = any(v in headers for v in ("USERNAME", "USER"))
+                    has_pro = any(v in headers for v in ("PRO", "PRONUMBER", "PRO"))
+                    if has_user and has_pro:
+                        selected = (headers, sheet_rows[row_index + 1:])
+                        break
+                if selected:
+                    break
+            if not selected:
+                raise ValueError("ERROR workbook must contain USERNAME and PRO/PRO NUMBER columns.")
+            headers, data_rows = selected
+            positions = {h:i for i,h in enumerate(headers) if h}
+            aliases = {"username":("USERNAME","USER"),"pro":("PRO","PRONUMBER"),"billed_date":("BILLEDDATE","DATE"),"source":("SOURCE","ORIGIN"),"audit_type":("AUDITTYPE","TYPE"),"biller_name":("BILLERNAME","BILLER","NAME"),"id_number":("IDNUMBER","ID","EMPLOYEEID"),"auditor":("AUDITOR","AUDITBY"),"zb_field":("ZBFIELD","FIELD"),"error_details":("ERRORDETAILS","ERROR","DETAILS"),"project":("PROJECT","PROJECTNAME"),"site":("SITE","LOCATION")}
+            indices = {k:next((positions[a] for a in names if a in positions),None) for k,names in aliases.items()}
+            def cell(row, key):
+                i = indices[key]
+                return row[i] if i is not None and i < len(row) else None
+            rows = []
+            for row in data_rows:
+                if not row or all(v is None or str(v).strip()=="" for v in row):
+                    continue
+                username, pro = str(cell(row,"username") or "").strip(), str(cell(row,"pro") or "").strip()
+                if not username or not pro:
+                    continue
+                billed = cell(row,"billed_date")
+                if isinstance(billed, datetime): billed = billed.date()
+                elif billed is not None and str(billed).strip(): billed = date.fromisoformat(parse_work_date(billed))
+                else: billed = None
+                def clean(v): return str(v).strip() if v is not None else None
+                rows.append({"username":username,"pro":pro,"billed_date":billed,"source":clean(cell(row,"source")),"audit_type":clean(cell(row,"audit_type")),"biller_name":clean(cell(row,"biller_name")),"id_number":clean(cell(row,"id_number")),"auditor":clean(cell(row,"auditor")),"zb_field":clean(cell(row,"zb_field")),"error_details":clean(cell(row,"error_details")),"project":clean(cell(row,"project")),"site":clean(cell(row,"site"))})
+            if not rows: raise ValueError("No valid rows found. Each record needs USERNAME and PRO.")
+            if len(rows) > 10000: raise ValueError("Maximum 10,000 ERROR rows per upload.")
+            with engine.begin() as conn:
+                ensure_error_tables(conn)
+                project_lookup={str(p["name"]).strip().casefold():int(p["id"]) for p in projects}
+                for row in rows:
+                    row_project_id=project_lookup.get((row.get("project") or "").strip().casefold(),project_id)
+                    if row.get("project") and row["project"].strip().casefold() not in project_lookup:
+                        raise ValueError("Workbook contains an unknown PROJECT: "+row["project"])
+                    row_site=(row.get("site") or site).strip()
+                    if row_site.casefold() not in ("leyte","manila"):
+                        raise ValueError("Workbook SITE must be Leyte or Manila.")
+                    row_site="Leyte" if row_site.casefold()=="leyte" else "Manila"
+                    key_data = [str(row.get(k) or "") for k in ("billed_date","source","audit_type","biller_name","username","id_number","auditor","pro","zb_field","error_details")]
+                    record_key = __import__("hashlib").sha256("\x1f".join(key_data + [str(row_project_id),row_site]).encode()).hexdigest()
+                    conn.execute(text("""INSERT INTO error_records(record_key,billed_date,source,audit_type,biller_name,username,id_number,auditor,pro,zb_field,error_details,project_id,site)
+                      VALUES(:key,:billed,:source,:audit,:biller,:username,:id,:auditor,:pro,:field,:details,:project,:site)
+                      ON CONFLICT(record_key) DO UPDATE SET billed_date=EXCLUDED.billed_date,source=EXCLUDED.source,audit_type=EXCLUDED.audit_type,biller_name=EXCLUDED.biller_name,id_number=EXCLUDED.id_number,auditor=EXCLUDED.auditor,zb_field=EXCLUDED.zb_field,error_details=EXCLUDED.error_details,updated_at=NOW()"""),
+                      {"key":record_key,"billed":row["billed_date"],"source":row["source"],"audit":row["audit_type"],"biller":row["biller_name"],"username":row["username"],"id":row["id_number"],"auditor":row["auditor"],"pro":row["pro"],"field":row["zb_field"],"details":row["error_details"],"project":row_project_id,"site":row_site})
+            flash(f"Imported or updated {len(rows)} new-system ERROR records. Existing comments and QC fields were preserved.","success")
+        except Exception as exc:
+            flash(f"Import failed: {exc}","error")
+        return redirect(url_for("error_records_upload"))
+    return render_template("error_records_upload.html", projects=projects, db_status="Connected")
+
+@app.get("/error-records")
+@staff_required
+def error_records_review():
+    with engine.begin() as conn:
+        ensure_error_tables(conn)
+        if g.user["role"] == "admin":
+            records=conn.execute(text("""SELECT e.*,p.name AS project_name,r.biller_comment
+              FROM error_records e JOIN projects p ON p.id=e.project_id
+              LEFT JOIN biller_error_responses r ON r.error_record_id=e.id
+              ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 500""")).mappings().all()
+        else:
+            records=conn.execute(text("""SELECT e.*,p.name AS project_name,r.biller_comment
+              FROM error_records e JOIN projects p ON p.id=e.project_id
+              JOIN user_project_assignments a ON a.project_id=e.project_id AND a.user_id=:uid
+              LEFT JOIN biller_error_responses r ON r.error_record_id=e.id
+              ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 500"""),{"uid":g.user["id"]}).mappings().all()
+    return render_template("error_records_review.html",records=records,db_status="Connected")
+
+@app.post("/error-records/<int:record_id>/qc")
+@staff_required
+def update_error_qc(record_id):
+    verified=(request.form.get("verified_error") or "").strip().upper()
+    explanation=(request.form.get("qc_explanation") or "").strip()
+    if verified not in ("","Y","N","PENDING"):
+        flash("VERIFIED ERROR must be Y, N, or PENDING.","error")
+        return redirect(url_for("error_records_review"))
+    with engine.begin() as conn:
+        ensure_error_tables(conn)
+        result=conn.execute(text("""UPDATE error_records SET verified_error=:v,qc_explanation=:q,qc_name=:n,updated_at=NOW()
+          WHERE id=:id AND (:admin OR project_id IN (SELECT project_id FROM user_project_assignments WHERE user_id=:uid))"""),
+          {"v":verified,"q":explanation,"n":g.user["full_name"],"id":record_id,"admin":g.user["role"]=="admin","uid":g.user["id"]})
+        if result.rowcount == 0:
+            abort(404)
+    flash("QC review saved.","success")
+    return redirect(url_for("error_records_review"))
+
+@app.route("/my-error-records", methods=["GET","POST"])
+def my_error_records():
+    user=g.user
+    if not user or user["role"]!="biller": abort(403)
+    with engine.begin() as conn:
+        ensure_error_tables(conn)
+        if request.method=="POST":
+            rid=request.form.get("record_id",type=int)
+            comment=(request.form.get("biller_comment") or "").strip()
+            allowed=conn.execute(text("SELECT e.id FROM error_records e JOIN user_project_assignments a ON a.project_id=e.project_id AND a.user_id=:uid WHERE e.id=:id AND lower(e.username)=lower(:username) AND e.site=:site"),{"uid":user["id"],"id":rid,"username":user["biller_username"],"site":user["assigned_site"]}).scalar_one_or_none() if rid else None
+            if not comment or allowed is None:
+                flash("Record not found in your assigned project/site, or comment is blank.","error")
+            else:
+                conn.execute(text("INSERT INTO biller_error_responses(error_record_id,biller_username,biller_comment) VALUES(:id,:u,:c) ON CONFLICT(error_record_id) DO UPDATE SET biller_comment=EXCLUDED.biller_comment,submitted_at=NOW()"),{"id":rid,"u":user["biller_username"],"c":comment})
+                flash("Your comment has been submitted.","success")
+        records=conn.execute(text("""SELECT e.*,p.name AS project_name,r.biller_comment FROM error_records e
+          JOIN projects p ON p.id=e.project_id JOIN user_project_assignments a ON a.project_id=e.project_id AND a.user_id=:uid
+          LEFT JOIN biller_error_responses r ON r.error_record_id=e.id
+          WHERE lower(e.username)=lower(:username) AND e.site=:site
+          ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 1000"""),{"uid":user["id"],"username":user["biller_username"],"site":user["assigned_site"]}).mappings().all()
+    return render_template("my_error_records.html",records=records,db_status="Connected")
 
 
 

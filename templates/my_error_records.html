@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}My Error Records · Running Accuracy Monitor{% endblock %}
+{% block content %}
+<section class="page-heading"><div><div class="eyebrow">BILLER WORKSPACE</div><h1>My Error Records</h1><p>Records matching your assigned USERNAME, project, and site.</p></div></section>
+{% with messages = get_flashed_messages(with_categories=true) %}{% for category,message in messages %}<div class="notice notice-{{ category }}">{{ message }}</div>{% endfor %}{% endwith %}
+<section class="panel account-panel"><div class="table-wrap"><table><thead><tr><th>Project / Site</th><th>Billed Date</th><th>PRO</th><th>Source</th><th>Audit Type</th><th>Field</th><th>Error Details</th><th>QC Verification</th><th>QC Explanation</th><th>My Comment</th><th>Action</th></tr></thead><tbody>
+{% for r in records %}<tr><td>{{ r.project_name }} · {{ r.site }}</td><td>{{ r.billed_date or "—" }}</td><td>{{ r.pro }}</td><td>{{ r.source or "—" }}</td><td>{{ r.audit_type or "—" }}</td><td>{{ r.zb_field or "—" }}</td><td>{{ r.error_details or "—" }}</td><td>{{ r.verified_error or "PENDING" }}</td><td>{{ r.qc_explanation or "—" }}</td><td>{{ r.biller_comment or "—" }}</td><td><form method="post"><input type="hidden" name="record_id" value="{{ r.id }}"><textarea name="biller_comment" rows="2" required placeholder="Enter your explanation/comment"></textarea><button class="primary-button" type="submit">Submit Comment</button></form></td></tr>{% else %}<tr><td colspan="11">No Error Records found for your assigned USERNAME, project, and site.</td></tr>{% endfor %}
+</tbody></table></div></section>
+{% endblock %}
