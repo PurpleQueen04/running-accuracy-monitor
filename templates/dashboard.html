@@ -67,6 +67,11 @@
         {% endfor %}
         {% for series in trend_series %}
           <polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          {% for marker in series.markers %}
+            <circle cx="{{ marker.x }}" cy="{{ marker.y }}" r="5" fill="{{ series.color }}" stroke="#ffffff" stroke-width="2" style="cursor:pointer">
+              <title>{{ series.label }} · {{ marker.title }}</title>
+            </circle>
+          {% endfor %}
         {% endfor %}
       </svg>
     </div>
