@@ -49,13 +49,20 @@
   <section class="panel daily-chart-panel">
     <div class="panel-heading"><div><h2>Daily Accuracy Trend</h2><p>Daily imported values · {{ month }}</p></div><span class="subtle-tag">DAILY TREND</span></div>
     <div class="daily-chart-wrap">
-      <svg viewBox="0 0 900 235" role="img" aria-label="Daily Internal and External accuracy trend">
-        {% for tick in [80,90,95,100] %}
-          <line x1="60" x2="840" y1="{{ 190 - tick * 1.5 }}" y2="{{ 190 - tick * 1.5 }}" stroke="#dfe5ec" stroke-width="1"/>
-          <text x="48" y="{{ 194 - tick * 1.5 }}" text-anchor="end" fill="#7a8797" font-size="11">{{ tick }}%</text>
+      <svg viewBox="0 0 900 330" role="img" aria-label="Daily Internal and External accuracy trend">
+        {% for tick in [80,85,90,95,100] %}
+          <line x1="62" x2="850" y1="{{ 250 - ((tick - 75) * 8) }}" y2="{{ 250 - ((tick - 75) * 8) }}" stroke="#e7ebf0" stroke-width="1"/>
+          <text x="50" y="{{ 254 - ((tick - 75) * 8) }}" text-anchor="end" fill="#8792a1" font-size="12">{{ '%.0f'|format(tick) }}%</text>
         {% endfor %}
         {% for series in project.chart_series %}
           <polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          {% for point in series.point_details %}
+            <circle cx="{{ point.x }}" cy="{{ point.y }}" r="3.5" fill="{{ series.color }}" stroke="#fff" stroke-width="1.5"/>
+            <text x="{{ point.x }}" y="{{ point.y|float - 10 - loop.index0 * 0 }}" text-anchor="middle" fill="{{ series.color }}" font-size="10" font-weight="700">{{ point.value }}%</text>
+          {% endfor %}
+        {% endfor %}
+        {% for row in project.rows %}
+          <text x="{{ 60 + loop.index0 * (780 / (project.rows|length - 1 if project.rows|length > 1 else 1)) }}" y="282" text-anchor="end" transform="rotate(-38 {{ 60 + loop.index0 * (780 / (project.rows|length - 1 if project.rows|length > 1 else 1)) }} 282)" fill="#8993a0" font-size="10">{{ row.date.strftime('%b %d') }}</text>
         {% endfor %}
       </svg>
     </div>
@@ -94,16 +101,16 @@
 .daily-month-control input[type="month"]:hover{border-color:#a9cdbd;background:#fff}
 .daily-month-control input[type="month"]:focus{border-color:#43a982;background:#fff;box-shadow:0 0 0 3px rgba(67,169,130,.15)}
 .daily-month-hint{grid-column:2;color:#8793a2;font-size:10px;line-height:1.35;margin-top:2px}
-@media(max-width:700px){.daily-month-filter{width:100%;min-width:0}.page-heading{gap:14px;align-items:stretch}.daily-month-control{max-width:100%}}
+@media(max-width:700px){.daily-chart-wrap{overflow-x:auto}.daily-chart-wrap svg{min-width:760px}.daily-month-filter{width:100%;min-width:0}.page-heading{gap:14px;align-items:stretch}.daily-month-control{max-width:100%}}
 .assignment-chips{display:flex;gap:12px;flex-wrap:wrap;padding:0 2px 8px}
 .assignment-chip{background:#f6f8fb;border:1px solid #e5eaf0;border-radius:10px;padding:10px 14px;min-width:150px;display:flex;flex-direction:column;gap:4px}
 .assignment-chip span{font-size:10px;font-weight:700;letter-spacing:.08em;color:#7b8794}
 .assignment-chip strong{font-size:14px;color:#243244}
 .daily-accuracy-panel{margin-bottom:18px}
 .daily-accuracy-strip{margin-bottom:16px}
-.daily-chart-panel{margin-bottom:18px;padding:14px}
-.daily-chart-wrap{padding:4px 8px 0}
-.daily-chart-wrap svg{display:block;width:100%;height:auto;overflow:visible}
+.daily-chart-panel{margin-bottom:18px;padding:18px 20px;border:1px solid #edf0f4;border-radius:14px;background:#fff;box-shadow:0 5px 20px rgba(25,42,70,.045)}
+.daily-chart-wrap{padding:8px 4px 0;overflow:hidden}.daily-chart-wrap svg{min-width:620px}.daily-chart-panel .panel-heading h2{font-size:18px;font-weight:750;color:#263447}.daily-chart-panel .panel-heading p{font-size:12px;color:#8993a0}
+.daily-chart-wrap svg{display:block;width:100%;height:auto;overflow:visible}.daily-chart-panel .subtle-tag{border-radius:99px;background:#eef3fb;color:#52719e;padding:6px 12px;font-size:9px;font-weight:800;letter-spacing:.08em}
 .daily-accuracy-table th,.daily-accuracy-table td{white-space:nowrap}
 .accuracy-below{color:#b42318;font-weight:800;background:#fff6f5}
 .empty-table{text-align:center;padding:22px;color:#7a8797}
