@@ -61,7 +61,7 @@ def current_user():
         return None
     with engine.begin() as conn:
         ensure_auth_tables(conn)
-        return conn.execute(text("SELECT id,username,full_name,role,is_active FROM app_users WHERE id=:id"),
+        return conn.execute(text("SELECT id,username,full_name,role,is_active,biller_username,assigned_site FROM app_users WHERE id=:id"),
                              {"id":session["user_id"]}).mappings().first()
 
 
@@ -108,6 +108,8 @@ def enforce_login():
             exists = conn.execute(text("SELECT EXISTS(SELECT 1 FROM app_users)")).scalar_one()
         return redirect(url_for("login" if exists else "setup", next=request.path))
     g.user = user
+    if user["role"] == "biller" and request.endpoint != "my_error_records":
+        return redirect(url_for("my_error_records"))
 
 
 @app.context_processor
@@ -244,7 +246,11 @@ def update_account(user_id):
     role=(request.form.get("role") or "qc").strip().lower()
     password=request.form.get("password") or ""
     project_ids=sorted({int(x) for x in request.form.getlist("project_ids") if x.isdigit()})
-    if not full_name or role not in ("admin","qc") or (password and len(password)<10) or (role=="admin" and project_ids):
+    biller_username=(request.form.get("biller_username") or "").strip()
+    assigned_site=(request.form.get("assigned_site") or "").strip()
+    if assigned_site not in ("", "Leyte", "Manila"):
+        assigned_site=""
+    if not full_name or role not in ("admin","qc","biller") or (password and len(password)<10) or (role=="admin" and project_ids) or (role=="biller" and (not biller_username or not project_ids or not assigned_site)):
         flash("Invalid account details or assignments.","error")
         return redirect(url_for("accounts"))
     try:
