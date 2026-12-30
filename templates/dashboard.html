@@ -58,7 +58,7 @@
       {% if 'WOC' in series.label|upper and 'PROJECTED' not in series.label|upper %}{% set default_metric.index = loop.index0 %}{% endif %}
     {% endfor %}
     <div class="panel-heading">
-      <div><h2>Accuracy Trend</h2><p>{% if selected_project %}{{ selected_project.name }} · {% else %}External WC by project · {% endif %}{{ year }}</p></div>
+      <div><h2>Accuracy Trend</h2><p>{% if selected_project %}{{ selected_project.name }} · {% else %}External WOC by project · {% endif %}{{ year }}</p></div>
       <label class="trend-metric-filter">ACCURACY TYPE
         <select id="dashboardAccuracyMetric" aria-label="Select accuracy metric">
           {% for series in trend_series %}
