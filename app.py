@@ -239,14 +239,15 @@ def confirm_speed_upload():
             for row in pending["rows"]:
                 conn.execute(text("""
                     INSERT INTO biller_speed_records
-                      (project_id, user_id, biller_username, site, work_date, week_start,
+                      (project_id, user_id, biller_username, site, work_date, week_start, week_label,
                        bills_processed, manhours, ot_hours, speed, target_speed, source_file, imported_by)
                     VALUES
-                      (:project_id, :user_id, :biller_username, :site, :work_date, :week_start,
+                      (:project_id, :user_id, :biller_username, :site, :work_date, :week_start, :week_label,
                        :bills_processed, :manhours, :ot_hours, :speed, :target_speed, :source_file, :imported_by)
                     ON CONFLICT (project_id, user_id, work_date)
                     DO UPDATE SET biller_username=EXCLUDED.biller_username, site=EXCLUDED.site,
-                      week_start=EXCLUDED.week_start, bills_processed=EXCLUDED.bills_processed,
+                      week_start=EXCLUDED.week_start, week_label=EXCLUDED.week_label,
+                      bills_processed=EXCLUDED.bills_processed,
                       manhours=EXCLUDED.manhours, ot_hours=EXCLUDED.ot_hours, speed=EXCLUDED.speed,
                       target_speed=EXCLUDED.target_speed, source_file=EXCLUDED.source_file,
                       imported_by=EXCLUDED.imported_by, imported_at=NOW()
@@ -316,7 +317,7 @@ def my_speed():
         with engine.begin() as conn:
             ensure_speed_table(conn)
             rows = conn.execute(text("""
-                SELECT work_date, week_start, bills_processed, manhours, ot_hours,
+                SELECT work_date, week_start, week_label, bills_processed, manhours, ot_hours,
                        speed, target_speed, site
                 FROM biller_speed_records
                 WHERE user_id=:user_id AND work_date >= :month_start AND work_date < :month_end
@@ -2343,6 +2344,7 @@ def ensure_speed_table(conn):
             site VARCHAR(20),
             work_date DATE NOT NULL,
             week_start DATE NOT NULL,
+            week_label VARCHAR(40) NOT NULL DEFAULT '',
             bills_processed NUMERIC(14,2) NOT NULL,
             manhours NUMERIC(10,2) NOT NULL,
             ot_hours NUMERIC(10,2) NOT NULL DEFAULT 0,
@@ -2354,6 +2356,7 @@ def ensure_speed_table(conn):
             CONSTRAINT uq_biller_speed_project_user_date UNIQUE (project_id, user_id, work_date)
         )
     """))
+    conn.execute(text("ALTER TABLE biller_speed_records ADD COLUMN IF NOT EXISTS week_label VARCHAR(40) NOT NULL DEFAULT ''"))
     conn.execute(text("""
         CREATE INDEX IF NOT EXISTS idx_biller_speed_project_week
         ON biller_speed_records(project_id, week_start, site)
@@ -2530,6 +2533,7 @@ def parse_speed_workbook(file_storage):
     else:
         raise ValueError("Only .xlsx and .ods files are supported.")
     required = {
+        "week": {"week", "weeknumber"},
         "date": {"date"},
         "user": {"user", "username"},
         "bills_processed": {"billsprocessed"},
@@ -2579,6 +2583,9 @@ def parse_speed_workbook(file_storage):
             user = str(at(row, indexes["user"]) or "").strip()
             if not user:
                 raise ValueError("USER is required")
+            week_label = str(at(row, indexes["week"]) or "").strip()
+            if not week_label:
+                raise ValueError("WEEK is required")
             work_date = date.fromisoformat(parse_work_date(at(row, indexes["date"])))
             bills = numeric(at(row, indexes["bills_processed"]), "BILLS PROCESSED")
             manhours = numeric(at(row, indexes["manhours"]), "MANHOURS")
@@ -2595,7 +2602,7 @@ def parse_speed_workbook(file_storage):
                 raise ValueError(f"Duplicate USER and DATE in workbook: {user}, {work_date.isoformat()}")
             seen.add(unique)
             parsed.append({
-                "user": user, "work_date": work_date.isoformat(),
+                "user": user, "week_label": week_label[:40], "work_date": work_date.isoformat(),
                 "week_start": week_start.isoformat(), "bills_processed": bills,
                 "manhours": manhours, "ot_hours": ot_hours,
                 "speed": bills / total_hours, "target_speed": target,
