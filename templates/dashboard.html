@@ -74,10 +74,12 @@
         {% for series in trend_series %}
           <polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
           {% for marker in series.markers %}
+            {% set label_offset = -20 if 'WC' in series.label else (22 if 'WOC' in series.label else 0) %}
             <circle class="chart-point" cx="{{ marker.x }}" cy="{{ marker.y }}" r="5" fill="{{ series.color }}" stroke="#ffffff" stroke-width="2">
               <title>{{ series.label }} · {{ marker.title }}</title>
             </circle>
             <line class="chart-hover-guide" x1="{{ marker.x }}" x2="{{ marker.x }}" y1="50" y2="210" stroke="{{ series.color }}" stroke-width="1.2" stroke-dasharray="4 4"/>
+            <text x="{{ marker.x }}" y="{{ [52, [208, marker.y|float + label_offset]|min]|max }}" text-anchor="middle" fill="{{ series.color }}" font-size="10.5" font-weight="700" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke" pointer-events="none">{{ marker.value }}%</text>
           {% endfor %}
         {% endfor %}
       </svg>
