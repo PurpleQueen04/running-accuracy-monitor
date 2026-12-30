@@ -546,6 +546,16 @@ def dashboard():
             "has_data": bool(month_rows),
         }
 
+    # Cache monthly rows for this request. The dashboard previously queried
+    # the same project/site repeatedly for summaries, totals, and chart data.
+    monthly_rows_cache = {}
+
+    def monthly_rows_for(pid, selected_site):
+        cache_key = (int(pid), selected_site)
+        if cache_key not in monthly_rows_cache:
+            monthly_rows_cache[cache_key] = get_monthly_rows(pid, year, selected_site)
+        return monthly_rows_cache[cache_key]
+
     if engine:
         try:
             with engine.connect() as conn:
@@ -556,23 +566,23 @@ def dashboard():
                 abort(403)
             selected_project = next((p for p in projects if p["id"] == project_id), None)
             if selected_project:
-                selected_rows = get_monthly_rows(project_id, year, site)
+                selected_rows = monthly_rows_for(project_id, site)
                 if site is None:
                     for site_name in ("Leyte", "Manila"):
-                        site_rows = get_monthly_rows(project_id, year, site_name)
+                        site_rows = monthly_rows_for(project_id, site_name)
                         comparison_rows.append(make_summary(selected_project, site_rows, site_name))
                 else:
                     comparison_rows.append(make_summary(selected_project, selected_rows, site))
             else:
                 for project in projects:
-                    project_rows = get_monthly_rows(project["id"], year, site)
+                    project_rows = monthly_rows_for(project["id"], site)
                     project_summaries.append(make_summary(project, project_rows, site))
                 comparison_rows = project_summaries
 
             # Dashboard totals are volume totals only. Accuracy percentages are never
             # averaged across different projects.
             total_rows = [selected_rows] if selected_project else [
-                get_monthly_rows(p["id"], year, site) for p in projects
+                monthly_rows_for(p["id"], site) for p in projects
             ]
             totals = {
                 "billed": sum(number(r["billed_processed"]) for group in total_rows for r in group),
@@ -612,7 +622,7 @@ def dashboard():
                         trend_series.append({"label": label, "color": color, "points": " ".join(points), "markers": markers})
             else:
                 for index, project in enumerate(projects):
-                    chart_rows = get_monthly_rows(project["id"], year, site)
+                    chart_rows = monthly_rows_for(project["id"], site)
                     values = {int(r["report_month"]): number(r["external_accuracy_wc"])
                               for r in chart_rows if r.get("external_accuracy_wc") is not None}
                     points, markers = [], []
@@ -1739,6 +1749,12 @@ def daily_upload(source_type):
                 rows=parse_daily_workbook(upload,source_type,project["name"])
                 for row in rows:
                     row["project_id"]=project["id"]
+                # Keep only the latest unconfirmed preview per user/source.
+                # Repeated uploads must not accumulate large parsed workbooks in RAM.
+                for old_token, old_pending in list(PENDING_IMPORTS.items()):
+                    if (old_pending.get("user_id") == g.user["id"]
+                            and old_pending.get("source_type") == source_type):
+                        PENDING_IMPORTS.pop(old_token, None)
                 token=secrets.token_urlsafe(24)
                 PENDING_IMPORTS[token]={"source_type":source_type,"rows":rows,
                     "filename":upload.filename[:255],"project_id":project["id"],"project_name":project["name"],"user_id":g.user["id"]}
