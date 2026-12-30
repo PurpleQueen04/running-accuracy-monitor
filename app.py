@@ -437,26 +437,21 @@ def get_monthly_rows(project_id, year, site=None):
                    WHERE d.source_type = 'EXTERNAL'
                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month
                ) ELSE m.error_count END AS error_count,
-               (
+               COALESCE((
+                   SELECT SUM(dp.disputes)
+                   FROM daily_project_accuracy dp
+                   WHERE dp.project_id = :project_id
+                     AND (CAST(:site AS VARCHAR) IS NULL OR dp.site = CAST(:site AS VARCHAR))
+                     AND dp.source_type = 'EXTERNAL'
+                     AND EXTRACT(YEAR FROM dp.work_date) = :year
+                     AND EXTRACT(MONTH FROM dp.work_date) = k.report_month
+               ), 0) + COALESCE((
                    SELECT SUM(
                        CASE
                            WHEN jsonb_typeof(kv.value) = 'number'
                                THEN (kv.value #>> '{}')::NUMERIC
                            WHEN jsonb_typeof(kv.value) = 'string'
-                                AND btrim(kv.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?$'
-                               THEN btrim(kv.value #>> '{}')::NUMERIC
-                           ELSE NULL
-                       END
-                   )
-                   FROM daily_biller_accuracy db
-                   CROSS JOIN LATERAL jsonb_each(db.source_details) AS kv(key, value)
-                   WHERE db.project_id = :project_id
-                     AND (CAST(:site AS VARCHAR) IS NULL OR db.site = CAST(:site AS VARCHAR))
-                     AND db.source_type = 'EXTERNAL'
-                     AND EXTRACT(YEAR FROM db.work_date) = :year
-                     AND EXTRACT(MONTH FROM db.work_date) = k.report_month
-                     AND regexp_replace(lower(kv.key), '[^a-z0-9]', '', 'g') = 'disputewoc'
-               ) AS disputes,
+                                AND btrim(kv.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?
                COALESCE((
                    SELECT CASE WHEN SUM(d.accuracy_weight) = 0 THEN NULL
                                ELSE SUM(d.accuracy_weighted_sum) / SUM(d.accuracy_weight) END
@@ -1406,6 +1401,7 @@ def ensure_daily_table(conn):
             billed_processed NUMERIC(14,2),
             audited NUMERIC(14,2),
             error_count NUMERIC(14,2),
+            disputes NUMERIC(14,2),
             accuracy_pct NUMERIC(9,4),
             accuracy_woc_pct NUMERIC(9,4),
             source_details JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -1414,6 +1410,7 @@ def ensure_daily_table(conn):
             UNIQUE (project_id, source_type, work_date, site)
         )
     """))
+    conn.execute(text("ALTER TABLE daily_project_accuracy ADD COLUMN IF NOT EXISTS disputes NUMERIC(14,2)"))
     conn.execute(text("""
         CREATE TABLE IF NOT EXISTS daily_import_history (
             id BIGSERIAL PRIMARY KEY,
@@ -1628,6 +1625,7 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
         find("DATE"), find("BILLS PROCESSED"), find("AUDITED"), find("ERROR")
     )
     site_i = find("SITE")
+    dispute_i = find("DISPUTE - WOC", "DISPUTE WOC")
     user_i, name_i = find("USER"), find("NAME")
     biller_i = user_i if user_i is not None else name_i
     project_wide_act = source_type == "EXTERNAL" and normalized_header(selected_project) == "act"
@@ -1705,6 +1703,7 @@ def parse_daily_workbook(file_storage, source_type, selected_project):
                     value_at(row,audited_i),"AUDITED",non_numeric_as_blank=True
                 ),
                 "error_count":parse_number(value_at(row,error_i),"ERROR"),
+                "disputes":parse_number(value_at(row,dispute_i),"DISPUTE - WOC") if source_type == "EXTERNAL" else None,
                 "accuracy_pct":accuracy,"accuracy_woc_pct":accuracy_woc,
                 "source_details":details,"row_number":row_no,
             })
@@ -1790,13 +1789,1447 @@ def confirm_daily_upload(source_type):
                 if source_type == "EXTERNAL" and row["project"].strip().upper() == "ACT" and not row["biller_name"]:
                     conn.execute(text("""
                         INSERT INTO daily_project_accuracy
-                          (project_id,source_type,site,work_date,billed_processed,audited,error_count,
+                          (project_id,source_type,site,work_date,billed_processed,audited,error_count,disputes,
                            accuracy_pct,accuracy_woc_pct,source_details,source_file)
                         VALUES (:project_id,:source_type,:site,:work_date,:billed_processed,:audited,
-                           :error_count,:accuracy_pct,:accuracy_woc_pct,CAST(:source_details AS JSONB),:source_file)
+                           :error_count,:disputes,:accuracy_pct,:accuracy_woc_pct,CAST(:source_details AS JSONB),:source_file)
                         ON CONFLICT (project_id,source_type,work_date,site)
                         DO UPDATE SET billed_processed=EXCLUDED.billed_processed,
-                          audited=EXCLUDED.audited,error_count=EXCLUDED.error_count,
+                          audited=EXCLUDED.audited,error_count=EXCLUDED.error_count,disputes=EXCLUDED.disputes,
+                          accuracy_pct=EXCLUDED.accuracy_pct,accuracy_woc_pct=EXCLUDED.accuracy_woc_pct,
+                          source_details=EXCLUDED.source_details,source_file=EXCLUDED.source_file,imported_at=NOW()
+                    """),{**row,"source_type":source_type,
+                        "source_details":json.dumps(row["source_details"],ensure_ascii=False),
+                        "source_file":filename})
+                    continue
+                conn.execute(text("""
+                    INSERT INTO daily_biller_accuracy
+                      (project_id,source_type,site,work_date,biller_name,billed_processed,
+                       audited,error_count,accuracy_pct,accuracy_woc_pct,source_details,source_file)
+                    VALUES
+                      (:project_id,:source_type,:site,:work_date,:biller_name,:billed_processed,
+                       :audited,:error_count,:accuracy_pct,:accuracy_woc_pct,CAST(:source_details AS JSONB),:source_file)
+                    ON CONFLICT (project_id,source_type,work_date,biller_name,site)
+                    DO UPDATE SET billed_processed=EXCLUDED.billed_processed,
+                      audited=EXCLUDED.audited,error_count=EXCLUDED.error_count,
+                      accuracy_pct=EXCLUDED.accuracy_pct,
+                      accuracy_woc_pct=EXCLUDED.accuracy_woc_pct,
+                      source_details=EXCLUDED.source_details,
+                      source_file=EXCLUDED.source_file,imported_at=NOW()
+                """),{**row,"source_type":source_type,
+                    "source_details":json.dumps(row["source_details"],ensure_ascii=False),
+                    "source_file":filename})
+            conn.execute(text("""
+                INSERT INTO daily_import_history
+                  (project_id,source_type,source_file,rows_read,rows_imported,status,notes)
+                VALUES (:project_id,:source_type,:source_file,:rows_read,:rows_imported,'SUCCESS',
+                  'Stored exact source accuracy and individual workbook columns with conflict-safe biller/date upsert')
+            """),{"project_id":pending["project_id"],"source_type":source_type,"source_file":filename,
+                  "rows_read":len(rows),"rows_imported":len(rows)})
+        PENDING_IMPORTS.pop(token,None)
+        session.pop(f"daily_preview_token_{source_type}",None)
+        record_label = "project-wide" if source_type == "EXTERNAL" and pending.get("project_name","").upper() == "ACT" else "biller"
+        flash(f"Successfully imported {len(rows)} {source_type} {record_label} record(s). Other billers, dates, and existing history were preserved.","success")
+    except SQLAlchemyError:
+        flash("Import failed. No partial changes were committed. Existing records were not deleted.","error")
+    return redirect(url_for("daily_upload",source_type=source_type))
+
+
+@app.get("/import-history")
+def daily_import_history():
+    db_status = "Connected" if engine else "Not configured"
+    history = []
+    if engine:
+        try:
+            with engine.begin() as conn:
+                ensure_daily_table(conn)
+                history = conn.execute(text("""
+                    SELECT source_type, source_file, rows_read, rows_imported, status, created_at
+                    FROM daily_import_history h
+                    WHERE (:is_admin OR EXISTS (
+                        SELECT 1 FROM user_project_assignments a
+                        WHERE a.user_id=:user_id AND a.project_id=h.project_id
+                    ))
+                    ORDER BY created_at DESC LIMIT 100
+                """), {"is_admin":g.user["role"]=="admin","user_id":g.user["id"]}).mappings().all()
+        except SQLAlchemyError:
+            db_status = "Connection error"
+    return render_template("import_history.html", history=history, db_status=db_status)
+
+
+
+@app.get("/health")
+def health():
+    if not engine:
+        return {"status": "ok", "database": "not_configured"}, 200
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        return {"status": "ok", "database": "connected"}, 200
+    except SQLAlchemyError:
+        return {"status": "degraded", "database": "unavailable"}, 503
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.getenv("PORT", "5000")), debug=True)
+
+                               THEN btrim(kv.value #>> '{}')::NUMERIC
+                           ELSE NULL
+                       END
+                   )
+                   FROM daily_biller_accuracy db
+                   CROSS JOIN LATERAL jsonb_each(db.source_details) AS kv(key, value)
+                   WHERE db.project_id = :project_id
+                     AND (CAST(:site AS VARCHAR) IS NULL OR db.site = CAST(:site AS VARCHAR))
+                     AND db.source_type = 'EXTERNAL'
+                     AND EXTRACT(YEAR FROM db.work_date) = :year
+                     AND EXTRACT(MONTH FROM db.work_date) = k.report_month
+                     AND regexp_replace(lower(kv.key), '[^a-z0-9]', '', 'g') = 'disputewoc'
+               ), 0) AS disputes,
+               COALESCE((
+                   SELECT CASE WHEN SUM(d.accuracy_weight) = 0 THEN NULL
+                               ELSE SUM(d.accuracy_weighted_sum) / SUM(d.accuracy_weight) END
+                   FROM daily_source_totals d
+                   WHERE d.source_type = 'EXTERNAL'
+                     AND EXTRACT(MONTH FROM d.work_date) = k.report_month
+               ), m.external_accuracy) AS external_accuracy_wc,
+               (
+                   SELECT CASE WHEN SUM(d.accuracy_woc_weight) = 0 THEN NULL
+                               ELSE SUM(d.accuracy_woc_weighted_sum) / SUM(d.accuracy_woc_weight) END
+                   FROM daily_source_totals d
+                   WHERE d.source_type = 'EXTERNAL'
+                     AND EXTRACT(MONTH FROM d.work_date) = k.report_month
+               ) AS external_accuracy_woc,
+               COALESCE((
+                   SELECT CASE WHEN SUM(d.accuracy_weight) = 0 THEN NULL
+                               ELSE SUM(d.accuracy_weighted_sum) / SUM(d.accuracy_weight) END
+                   FROM daily_source_totals d
+                   WHERE d.source_type = 'INTERNAL'
+                     AND EXTRACT(MONTH FROM d.work_date) = k.report_month
+               ), m.internal_accuracy) AS internal_accuracy
+        FROM month_keys k
+        LEFT JOIN monthly_metrics m
+          ON m.project_id = :project_id
+         AND m.report_year = :year
+         AND m.report_month = k.report_month
+         AND CAST(:site AS VARCHAR) IS NULL
+        ORDER BY k.report_month
+    """
+    with engine.begin() as conn:
+        ensure_daily_table(conn)
+        return conn.execute(
+            text(query), {"year": year, "project_id": project_id, "site": site}
+        ).mappings().all()
+
+
+@app.get("/")
+def dashboard():
+    current_year = datetime.now().year
+    year = request.args.get("year", current_year, type=int)
+    project_id = request.args.get("project_id", type=int)
+    site = request.args.get("site") or None
+    if site not in (None, "Leyte", "Manila"):
+        site = None
+    db_status = "Not configured"
+    projects = []
+    selected_rows = []
+    project_summaries = []
+    comparison_rows = []
+    below_target = []
+    trend_series = []
+    month_labels = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+    def number(value):
+        return float(value) if value is not None else 0.0
+
+    def latest_value(month_rows, key):
+        available = [r for r in month_rows if r.get(key) is not None]
+        if not available:
+            return None
+        latest = max(available, key=lambda r: int(r["report_month"]))
+        return number(latest[key])
+
+    def make_summary(project, month_rows, selected_site):
+        external_wc = latest_value(month_rows, "external_accuracy_wc")
+        external_woc = latest_value(month_rows, "external_accuracy_woc")
+        internal = latest_value(month_rows, "internal_accuracy")
+        external_target = 95.0  # SAIA External WC and WOC target
+        internal_target = 97.0
+        return {
+            "project_id": project["id"],
+            "project": project["name"],
+            "site": selected_site or "All Sites",
+            "billed": sum(number(r["billed_processed"]) for r in month_rows),
+            "audited": sum(number(r["audited"]) for r in month_rows),
+            "errors": sum(number(r["error_count"]) for r in month_rows),
+            "disputes": sum(number(r["disputes"]) for r in month_rows),
+            "external_wc": external_wc,
+            "external_woc": external_woc,
+            "internal": internal,
+            "external_target": external_target,
+            "internal_target": internal_target,
+            "external_below": external_wc is not None and external_wc < external_target,
+            "woc_below": external_woc is not None and external_woc < external_target,
+            "internal_below": internal is not None and internal < internal_target,
+            "has_data": bool(month_rows),
+        }
+
+    # Cache monthly rows for this request. The dashboard previously queried
+    # the same project/site repeatedly for summaries, totals, and chart data.
+    monthly_rows_cache = {}
+
+    def monthly_rows_for(pid, selected_site):
+        cache_key = (int(pid), selected_site)
+        if cache_key not in monthly_rows_cache:
+            monthly_rows_cache[cache_key] = get_monthly_rows(pid, year, selected_site)
+        return monthly_rows_cache[cache_key]
+
+    if engine:
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            db_status = "Connected"
+            projects = get_accessible_projects()
+            if project_id is not None and not project_is_accessible(project_id):
+                abort(403)
+            selected_project = next((p for p in projects if p["id"] == project_id), None)
+            if selected_project:
+                selected_rows = monthly_rows_for(project_id, site)
+                if site is None:
+                    for site_name in ("Leyte", "Manila"):
+                        site_rows = monthly_rows_for(project_id, site_name)
+                        comparison_rows.append(make_summary(selected_project, site_rows, site_name))
+                else:
+                    comparison_rows.append(make_summary(selected_project, selected_rows, site))
+            else:
+                for project in projects:
+                    project_rows = monthly_rows_for(project["id"], site)
+                    project_summaries.append(make_summary(project, project_rows, site))
+                comparison_rows = project_summaries
+
+            # Dashboard totals are volume totals only. Accuracy percentages are never
+            # averaged across different projects.
+            total_rows = [selected_rows] if selected_project else [
+                monthly_rows_for(p["id"], site) for p in projects
+            ]
+            totals = {
+                "billed": sum(number(r["billed_processed"]) for group in total_rows for r in group),
+                "audited": sum(number(r["audited"]) for group in total_rows for r in group),
+                "errors": sum(number(r["error_count"]) for group in total_rows for r in group),
+                "disputes": sum(number(r["disputes"]) for group in total_rows for r in group),
+            }
+
+            # Keep the existing per-project trend lines and add monthly hover markers.
+            # Each marker tooltip reports all three source metrics for that project/month.
+            palette = ["#4568e8", "#8064d9", "#2d9eb5", "#d18a35", "#2f9b72", "#c65b78"]
+            if selected_project:
+                chart_rows = selected_rows
+                definitions = [
+                    ("External Accuracy - WC", "external_accuracy_wc", palette[0]),
+                    ("External Accuracy - WOC", "external_accuracy_woc", palette[1]),
+                    ("Internal Accuracy", "internal_accuracy", palette[2]),
+                ]
+                for label, key, color in definitions:
+                    values = {int(r["report_month"]): number(r[key]) for r in chart_rows if r.get(key) is not None}
+                    points, markers = [], []
+                    for month_num, value in sorted(values.items()):
+                        x = 58 + (month_num - 1) * 59
+                        y = 210 - ((max(80, min(100, value)) - 80) * 8)
+                        points.append(f"{x:.1f},{y:.1f}")
+                        month_row = next((r for r in chart_rows if int(r["report_month"]) == month_num), {})
+                        tooltip_values = [
+                            ("Internal Accuracy", month_row.get("internal_accuracy")),
+                            ("External Accuracy - WC", month_row.get("external_accuracy_wc")),
+                            ("External Accuracy - WOC", month_row.get("external_accuracy_woc")),
+                        ]
+                        tooltip = [f"{month_labels[month_num-1]}"]
+                        tooltip.extend(f"{name}: {float(v):.2f}%" if v is not None else f"{name}: No data"
+                                       for name, v in tooltip_values)
+                        markers.append({"x": f"{x:.1f}", "y": f"{y:.1f}", "value": f"{value:.2f}", "title": " | ".join(tooltip)})
+                    if points:
+                        trend_series.append({"label": label, "color": color, "points": " ".join(points), "markers": markers})
+            else:
+                for index, project in enumerate(projects):
+                    chart_rows = monthly_rows_for(project["id"], site)
+                    values = {int(r["report_month"]): number(r["external_accuracy_wc"])
+                              for r in chart_rows if r.get("external_accuracy_wc") is not None}
+                    points, markers = [], []
+                    for month_num, value in sorted(values.items()):
+                        x = 58 + (month_num - 1) * 59
+                        y = 210 - ((max(80, min(100, value)) - 80) * 8)
+                        points.append(f"{x:.1f},{y:.1f}")
+                        month_row = next((r for r in chart_rows if int(r["report_month"]) == month_num), {})
+                        tooltip_values = [
+                            ("Internal Accuracy", month_row.get("internal_accuracy")),
+                            ("External Accuracy - WC", month_row.get("external_accuracy_wc")),
+                            ("External Accuracy - WOC", month_row.get("external_accuracy_woc")),
+                        ]
+                        tooltip = [f"{month_labels[month_num-1]}"]
+                        tooltip.extend(f"{name}: {float(v):.2f}%" if v is not None else f"{name}: No data"
+                                       for name, v in tooltip_values)
+                        markers.append({"x": f"{x:.1f}", "y": f"{y:.1f}", "value": f"{value:.2f}", "title": " | ".join(tooltip)})
+                    if points:
+                        trend_series.append({
+                            "label": project["name"], "color": palette[index % len(palette)],
+                            "points": " ".join(points), "markers": markers,
+                        })
+
+            for summary in comparison_rows:
+                if not summary["has_data"]:
+                    continue
+                for metric, value, target in (
+                    ("External Accuracy - WC", summary["external_wc"], summary["external_target"]),
+                    ("External Accuracy - WOC", summary["external_woc"], summary["external_target"]),
+                    ("Internal Accuracy", summary["internal"], summary["internal_target"]),
+                ):
+                    if value is not None and value < target:
+                        below_target.append({
+                            "project": summary["project"],
+                            "site": summary["site"],
+                            "metric": metric,
+                            "value": value,
+                            "target": target,
+                        })
+        except SQLAlchemyError:
+            db_status = "Connection error"
+            totals = {"billed": 0, "audited": 0, "errors": 0, "disputes": 0}
+    else:
+        totals = {"billed": 0, "audited": 0, "errors": 0, "disputes": 0}
+
+    selected_project = next((p for p in projects if p["id"] == project_id), None)
+    return render_template(
+        "dashboard.html",
+        year=year,
+        project_id=project_id,
+        site=site,
+        sites=["Leyte", "Manila"],
+        projects=projects,
+        selected_project=selected_project,
+        selected_rows=selected_rows,
+        totals=totals,
+        comparison_rows=comparison_rows,
+        below_target=below_target,
+        trend_series=trend_series,
+        month_labels=month_labels,
+        db_status=db_status,
+    )
+
+@app.get("/running-accuracy")
+def running_accuracy():
+    current_year = datetime.now().year
+    year = request.args.get("year", current_year, type=int)
+    project_id = request.args.get("project_id", type=int)
+    site = request.args.get("site") or None
+    if site not in (None, "Leyte", "Manila"):
+        site = None
+    db_status = "Not configured"
+    projects = []
+    rows = []
+    if engine:
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            db_status = "Connected"
+            projects = get_accessible_projects()
+            if project_id is not None and not project_is_accessible(project_id):
+                abort(403)
+            rows = get_monthly_rows(project_id, year, site)
+        except SQLAlchemyError:
+            db_status = "Connection error"
+    selected_project = next((p for p in projects if p["id"] == project_id), None)
+    return render_template(
+        "running_accuracy.html",
+        year=year,
+        project_id=project_id,
+        site=site,
+        sites=["Leyte", "Manila"],
+        projects=projects,
+        selected_project=selected_project,
+        rows=rows,
+        db_status=db_status,
+    )
+
+ 
+
+
+def build_monthly_report_data(project_id, site, year, month):
+    if not engine or not project_is_accessible(project_id):
+        abort(403)
+    with engine.begin() as conn:
+        ensure_daily_table(conn)
+        records = conn.execute(text("""
+            SELECT source_type, work_date, biller_name, billed_processed, audited,
+                   error_count, accuracy_pct, accuracy_woc_pct, source_details
+            FROM daily_biller_accuracy
+            WHERE project_id=:project_id
+              AND (CAST(:site AS VARCHAR) IS NULL OR site=CAST(:site AS VARCHAR))
+              AND EXTRACT(YEAR FROM work_date)=:year
+              AND EXTRACT(MONTH FROM work_date)=:month
+            UNION ALL
+            SELECT source_type, work_date, NULL::VARCHAR AS biller_name, billed_processed, audited,
+                   error_count, accuracy_pct, accuracy_woc_pct, source_details
+            FROM daily_project_accuracy
+            WHERE project_id=:project_id
+              AND (CAST(:site AS VARCHAR) IS NULL OR site=CAST(:site AS VARCHAR))
+              AND EXTRACT(YEAR FROM work_date)=:year
+              AND EXTRACT(MONTH FROM work_date)=:month
+            ORDER BY work_date, source_type, biller_name
+        """), {"project_id":project_id,"site":site,"year":year,"month":month}).mappings().all()
+    daily = {}
+    field_errors = {}
+    totals = {
+        "billed_processed":0.0,"external_audited":0.0,"external_errors":0.0,
+        "internal_audited":0.0,"internal_errors":0.0,
+    }
+    weighted = {"internal":[0.0,0.0],"external_wc":[0.0,0.0],"external_woc":[0.0,0.0]}
+    excluded = {
+        "BILLER DISPLAY NAME","SITE","BILLER CLASSIFICATION","FIELDS","ERROR CATEGORY",
+        "ROOT CAUSE","DATE","USER","NAME","BILLS PROCESSED","AUDITED","ERROR",
+        "ACCURACY","PER AUDITED ACCURACY","PER AUDITED ACCURACY - WOC",
+    }
+    for rec in records:
+        day = rec["work_date"]
+        row = daily.setdefault(day, {
+            "date":day,"billed_processed":None,"external_audited":None,"external_errors":None,
+            "_external_billed_processed":None,"_internal_billed_processed":None,
+            "internal_audited":None,"internal_errors":None,
+            "internal_accuracy":None,"external_wc":None,"external_woc":None,
+            "_internal":[0.0,0.0],"_external_wc":[0.0,0.0],"_external_woc":[0.0,0.0],
+        })
+        source = rec["source_type"]
+        audited = float(rec["audited"] or 0)
+        error_count = float(rec["error_count"] or 0)
+        if source == "EXTERNAL":
+            for key, val in (("billed_processed",rec["billed_processed"]),("external_audited",rec["audited"]),("external_errors",rec["error_count"])):
+                if val is not None:
+                    row[key] = (row[key] or 0.0) + float(val)
+                    if key != "billed_processed":
+                        totals[key] += float(val)
+            if rec["billed_processed"] is not None:
+                row["_external_billed_processed"] = (row["_external_billed_processed"] or 0.0) + float(rec["billed_processed"])
+            if rec["accuracy_pct"] is not None and audited > 0:
+                row["_external_wc"][0] += float(rec["accuracy_pct"])*audited
+                row["_external_wc"][1] += audited
+                weighted["external_wc"][0] += float(rec["accuracy_pct"])*audited
+                weighted["external_wc"][1] += audited
+            if rec["accuracy_woc_pct"] is not None and audited > 0:
+                row["_external_woc"][0] += float(rec["accuracy_woc_pct"])*audited
+                row["_external_woc"][1] += audited
+                weighted["external_woc"][0] += float(rec["accuracy_woc_pct"])*audited
+                weighted["external_woc"][1] += audited
+            details = rec["source_details"] or {}
+            for key, value in details.items():
+                normalized = str(key).strip().upper()
+                # Monthly Reports field-error section is limited to ZB columns.
+                if not normalized.startswith("ZB"):
+                    continue
+                if normalized in excluded or not re.search(r"[A-Z]", normalized):
+                    continue
+                try:
+                    number = float(str(value).replace(",","").strip())
+                    if number < 0:
+                        continue
+                except (TypeError,ValueError):
+                    continue
+                field_errors[key] = field_errors.get(key,0.0) + number
+        elif source == "INTERNAL":
+            if rec["billed_processed"] is not None:
+                row["_internal_billed_processed"] = (row["_internal_billed_processed"] or 0.0) + float(rec["billed_processed"])
+            for key, val in (("internal_audited",rec["audited"]),("internal_errors",rec["error_count"])):
+                if val is not None:
+                    row[key] = (row[key] or 0.0) + float(val)
+                    totals[key] += float(val)
+            if rec["accuracy_pct"] is not None and audited > 0:
+                row["_internal"][0] += float(rec["accuracy_pct"])*audited
+                row["_internal"][1] += audited
+                weighted["internal"][0] += float(rec["accuracy_pct"])*audited
+                weighted["internal"][1] += audited
+    def pct(pair):
+        return pair[0]/pair[1] if pair[1] else None
+    daily_rows=[]
+    for day,row in sorted(daily.items()):
+        # Prefer External billed-processed totals; use Internal only when External
+        # has no billed-processed value for that date.
+        external_billed = row.pop("_external_billed_processed")
+        internal_billed = row.pop("_internal_billed_processed")
+        row["billed_processed"] = external_billed if external_billed is not None else internal_billed
+        if row["billed_processed"] is not None:
+            totals["billed_processed"] += row["billed_processed"]
+        row["internal_accuracy"]=pct(row.pop("_internal"))
+        row["external_wc"]=pct(row.pop("_external_wc"))
+        row["external_woc"]=pct(row.pop("_external_woc"))
+        daily_rows.append(row)
+    project = next((p for p in get_accessible_projects() if int(p["id"])==int(project_id)),None)
+    return {
+        "project":project["name"] if project else "Project",
+        "site":site or "All Sites","year":year,"month":month,
+        "daily_rows":daily_rows,"totals":totals,"field_errors":sorted(field_errors.items(),key=lambda x:(-x[1],x[0].lower())),
+        "internal_accuracy":pct(weighted["internal"]),
+        "external_wc":pct(weighted["external_wc"]),
+        "external_woc":pct(weighted["external_woc"]),
+    }
+
+
+@app.get("/monthly-reports")
+def monthly_reports():
+    current_year=datetime.now().year
+    year=request.args.get("year",current_year,type=int)
+    month=request.args.get("month",datetime.now().month,type=int)
+    project_id=request.args.get("project_id",type=int)
+    site=request.args.get("site") or None
+    if site not in (None,"Leyte","Manila"): site=None
+    projects=get_accessible_projects()
+    if project_id is not None and not project_is_accessible(project_id): abort(403)
+    report=None
+    db_status="Not configured"
+    if engine:
+        try:
+            with engine.connect() as conn: conn.execute(text("SELECT 1"))
+            db_status="Connected"
+            if project_id is not None:
+                report=build_monthly_report_data(project_id,site,year,month)
+        except SQLAlchemyError:
+            db_status="Connection error"
+    return render_template("monthly_reports.html",projects=projects,project_id=project_id,site=site,
+        year=year,month=month,sites=["Leyte","Manila"],report=report,db_status=db_status,
+        year_options=list(range(current_year-3,current_year+2)),
+        month_options=[{"number":i,"name":date(2000,i,1).strftime("%B")} for i in range(1,13)])
+
+
+@app.get("/monthly-reports/export/<format>")
+def monthly_reports_export(format):
+    if format not in ("xlsx","pdf"): abort(404)
+    project_id=request.args.get("project_id",type=int)
+    year=request.args.get("year",type=int)
+    month=request.args.get("month",type=int)
+    site=request.args.get("site") or None
+    if site not in (None,"Leyte","Manila"): site=None
+    if not project_id or not year or not month or month not in range(1,13):
+        abort(400)
+    report=build_monthly_report_data(project_id,site,year,month)
+    filename=f"Monthly_Report_{re.sub(r'[^A-Za-z0-9_-]+','_',report['project'])}_{year}_{month:02d}"
+    if format=="xlsx":
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, PatternFill, Alignment
+        from openpyxl.utils import get_column_letter
+        wb=Workbook()
+        ws=wb.active; ws.title="Monthly Summary"
+        ws.append(["MONTHLY PERFORMANCE REPORT"])
+        ws.append(["Project",report["project"],"Site",report["site"],"Period",f"{date(year,month,1).strftime('%B')} {year}"])
+        ws.append([])
+        ws.append(["Metric","Value"])
+        for label,key in [
+            ("Bills Processed","billed_processed"),("External Audited","external_audited"),
+            ("External Errors","external_errors"),("Internal Audited","internal_audited"),
+            ("Internal Errors","internal_errors"),("Internal Accuracy","internal_accuracy"),
+            ("External Accuracy - WC","external_wc"),("External Accuracy - WOC","external_woc")]:
+            value=report["totals"].get(key) if key in report["totals"] else report.get(key)
+            ws.append([label, value if value is not None else ""])
+        ws.append([])
+        ws.append(["DAILY BREAKDOWN"])
+        headers=["Date","Bills Processed (External / Internal fallback)","Audited (External)","Errors (External)",
+                 "Audited (Internal)","Errors (Internal)","Internal Accuracy","External WC","External WOC"]
+        ws.append(headers)
+        for r in report["daily_rows"]:
+            ws.append([r["date"],r["billed_processed"],r["external_audited"],r["external_errors"],
+                r["internal_audited"],r["internal_errors"],r["internal_accuracy"],r["external_wc"],r["external_woc"]])
+        field=wb.create_sheet("External Field Errors")
+        field.append(["Field","Error Count"])
+        for name,count in report["field_errors"]: field.append([name,count])
+        for sheet in wb.worksheets:
+            sheet.freeze_panes="A5" if sheet==ws else "A2"
+            sheet.auto_filter.ref=sheet.dimensions
+            for cell in sheet[1]:
+                cell.font=Font(bold=True,color="FFFFFF")
+                cell.fill=PatternFill("solid",fgColor="17365D")
+            for col in sheet.columns:
+                width=min(34,max(12,max(len(str(c.value or "")) for c in col)+2))
+                sheet.column_dimensions[get_column_letter(col[0].column)].width=width
+            for row_cells in sheet.iter_rows():
+                for cell in row_cells:
+                    cell.alignment=Alignment(vertical="center")
+        for row in ws.iter_rows(min_row=5):
+            if row[0].value in ("Internal Accuracy","External Accuracy - WC","External Accuracy - WOC") and isinstance(row[1].value,(int,float)):
+                row[1].number_format='0.00"%"'
+        output=BytesIO(); wb.save(output); output.seek(0)
+        from flask import send_file
+        return send_file(output,as_attachment=True,download_name=filename+".xlsx",
+                         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import landscape, A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    output=BytesIO()
+    doc=SimpleDocTemplate(output,pagesize=landscape(A4),rightMargin=12*mm,leftMargin=12*mm,topMargin=12*mm,bottomMargin=12*mm)
+    styles=getSampleStyleSheet()
+    story=[Paragraph("Monthly Performance Report",styles["Title"]),
+           Paragraph(f"{report['project']} · {report['site']} · {date(year,month,1).strftime('%B %Y')}",styles["Normal"]),Spacer(1,8)]
+    def fmt(v): return f"{float(v):,.2f}%" if v is not None else "—"
+    summary_data=[["Metric","Value"],
+        ["Bills Processed",f"{report['totals']['billed_processed']:,.0f}"],
+        ["External Audited",f"{report['totals']['external_audited']:,.0f}"],
+        ["External Errors",f"{report['totals']['external_errors']:,.0f}"],
+        ["Internal Audited",f"{report['totals']['internal_audited']:,.0f}"],
+        ["Internal Errors",f"{report['totals']['internal_errors']:,.0f}"],
+        ["Internal Accuracy",fmt(report["internal_accuracy"])],
+        ["External Accuracy - WC",fmt(report["external_wc"])],
+        ["External Accuracy - WOC",fmt(report["external_woc"])]]
+    summary=Table(summary_data,colWidths=[65*mm,35*mm])
+    summary.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#17365D")),("TEXTCOLOR",(0,0),(-1,0),colors.white),("GRID",(0,0),(-1,-1),.3,colors.HexColor("#d8e0ea")),("PADDING",(0,0),(-1,-1),5)]))
+    story.extend([summary,Spacer(1,10),Paragraph("Daily Breakdown",styles["Heading2"])])
+    daily_data=[["Date","Bills Proc. (Ext./Int.)","Ext. Audited","Ext. Errors","Int. Audited","Int. Errors","Internal","Ext. WC","Ext. WOC"]]
+    for r in report["daily_rows"]:
+        daily_data.append([r["date"].strftime("%b %d"),f"{r['billed_processed'] or 0:,.0f}",f"{r['external_audited'] or 0:,.0f}",
+            f"{r['external_errors'] or 0:,.0f}",f"{r['internal_audited'] or 0:,.0f}",f"{r['internal_errors'] or 0:,.0f}",
+            fmt(r["internal_accuracy"]),fmt(r["external_wc"]),fmt(r["external_woc"])])
+    daily=Table(daily_data,repeatRows=1)
+    daily.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0f7")),("GRID",(0,0),(-1,-1),.25,colors.HexColor("#d8e0ea")),("FONTSIZE",(0,0),(-1,-1),7),("PADDING",(0,0),(-1,-1),4)]))
+    story.extend([daily,Spacer(1,10),Paragraph("External Field Error Counts",styles["Heading2"])])
+    fields=[["Field","Error Count"]]+[[name,f"{count:,.0f}"] for name,count in report["field_errors"]]
+    ft=Table(fields,repeatRows=1,colWidths=[110*mm,35*mm])
+    ft.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0f7")),("GRID",(0,0),(-1,-1),.25,colors.HexColor("#d8e0ea")),("PADDING",(0,0),(-1,-1),4)]))
+    story.append(ft); doc.build(story); output.seek(0)
+    from flask import send_file
+    return send_file(output,as_attachment=True,download_name=filename+".pdf",mimetype="application/pdf")
+
+
+@app.get("/accuracy-trends")
+def accuracy_trends():
+    current_year = datetime.now().year
+    year = request.args.get("year", current_year, type=int)
+    project_id = request.args.get("project_id", type=int)
+    site = request.args.get("site") or None
+    if site not in (None, "Leyte", "Manila"):
+        site = None
+    db_status, projects = "Not configured", []
+    monthly, summaries, insights = {}, [], []
+    month_labels = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    palette = ["#2463eb", "#8064d9", "#0f9f91", "#d18a35", "#c65353", "#2d9eb5"]
+    if engine:
+        try:
+            with engine.begin() as conn:
+                ensure_daily_table(conn)
+                conn.execute(text("SELECT 1"))
+                db_status = "Connected"
+                projects = get_accessible_projects()
+                if project_id is not None and not project_is_accessible(project_id):
+                    abort(403)
+                project_ids = [int(p["id"]) for p in projects]
+                if project_ids:
+                    records = conn.execute(text("""
+                        SELECT project_id, source_type,
+                               EXTRACT(MONTH FROM work_date)::INTEGER AS report_month,
+                               SUM(CASE WHEN accuracy_pct IS NOT NULL AND audited > 0 THEN accuracy_pct * audited ELSE 0 END)
+                                 / NULLIF(SUM(CASE WHEN accuracy_pct IS NOT NULL AND audited > 0 THEN audited ELSE 0 END), 0) AS accuracy,
+                               SUM(CASE WHEN accuracy_pct IS NOT NULL AND audited > 0 THEN audited ELSE 0 END) AS accuracy_weight,
+                               SUM(CASE WHEN source_type='EXTERNAL' AND accuracy_woc_pct IS NOT NULL AND audited > 0 THEN accuracy_woc_pct * audited ELSE 0 END)
+                                 / NULLIF(SUM(CASE WHEN source_type='EXTERNAL' AND accuracy_woc_pct IS NOT NULL AND audited > 0 THEN audited ELSE 0 END), 0) AS accuracy_woc,
+                               SUM(CASE WHEN source_type='EXTERNAL' AND accuracy_woc_pct IS NOT NULL AND audited > 0 THEN audited ELSE 0 END) AS accuracy_woc_weight
+                        FROM daily_biller_accuracy
+                        WHERE project_id = ANY(:project_ids)
+                          AND (:project_id IS NULL OR project_id = :project_id)
+                          AND (CAST(:site AS VARCHAR) IS NULL OR site = CAST(:site AS VARCHAR))
+                          AND EXTRACT(YEAR FROM work_date) = :year
+                        GROUP BY project_id, source_type, EXTRACT(MONTH FROM work_date)
+                        ORDER BY project_id, source_type, report_month
+                    """), {"project_ids":project_ids,"project_id":project_id,"site":site,"year":year}).mappings().all()
+                    for rec in records:
+                        pid, month, source = int(rec["project_id"]), int(rec["report_month"]), rec["source_type"]
+                        monthly.setdefault(pid, {}).setdefault(month, {})[source] = {
+                            "accuracy": float(rec["accuracy"]) if rec["accuracy"] is not None else None,
+                            "weight": float(rec["accuracy_weight"] or 0),
+                            "accuracy_woc": float(rec["accuracy_woc"]) if rec["accuracy_woc"] is not None else None,
+                            "accuracy_woc_weight": float(rec["accuracy_woc_weight"] or 0),
+                        }
+                    chosen = [p for p in projects if project_id is None or int(p["id"]) == project_id]
+                    for project in chosen:
+                        pid = int(project["id"])
+                        pmonths = monthly.get(pid, {})
+                        sums = {"internal":[0.0,0.0],"external_wc":[0.0,0.0],"external_woc":[0.0,0.0]}
+                        month_rows = []
+                        for m in range(1,13):
+                            data = pmonths.get(m,{})
+                            internal, external = data.get("INTERNAL",{}), data.get("EXTERNAL",{})
+                            iv, ev, ew = internal.get("accuracy"), external.get("accuracy"), external.get("accuracy_woc")
+                            for key,value,weight in (
+                                ("internal",iv,internal.get("weight",0)),
+                                ("external_wc",ev,external.get("weight",0)),
+                                ("external_woc",ew,external.get("accuracy_woc_weight",0)),
+                            ):
+                                if value is not None:
+                                    sums[key][0] += value * weight
+                                    sums[key][1] += weight
+                            if data:
+                                month_rows.append({
+                                    "month_name":month_labels[m-1],"internal":iv,"external_wc":ev,"external_woc":ew,
+                                    "internal_status":"ON TARGET" if iv is not None and iv >= 97 else ("BELOW TARGET" if iv is not None else "NO DATA"),
+                                    "external_status":"ON TARGET" if ev is not None and ev >= 95 else ("BELOW TARGET" if ev is not None else "NO DATA"),
+                                })
+                        avg = lambda pair: pair[0]/pair[1] if pair[1] else None
+                        summaries.append({"project_id":pid,"project":project["name"],"internal":avg(sums["internal"]),
+                                          "external_wc":avg(sums["external_wc"]),"external_woc":avg(sums["external_woc"]),
+                                          "month_rows":month_rows})
+                        for label,key,source,metric,target in (
+                            ("Internal","internal","INTERNAL","accuracy",97.0),
+                            ("External WC","external_wc","EXTERNAL","accuracy",95.0),
+                            ("External WOC","external_woc","EXTERNAL","accuracy_woc",95.0),
+                        ):
+                            vals=[]
+                            for m in range(1,13):
+                                v=pmonths.get(m,{}).get(source,{}).get(metric)
+                                if v is not None: vals.append((m,v))
+                            if len(vals)>=2:
+                                pm,pv=vals[-2]; lm,lv=vals[-1]; delta=lv-pv
+                                insights.append({"project":project["name"],"metric":label,"previous_month":month_labels[pm-1],
+                                    "latest_month":month_labels[lm-1],"latest":lv,"delta":delta,
+                                    "direction":"Improved" if delta>0.00005 else ("Declined" if delta < -0.00005 else "Unchanged")})
+        except SQLAlchemyError:
+            db_status = "Connection error"
+    selected_project = next((p for p in projects if p["id"] == project_id), None)
+    selected_summary = next((s for s in summaries if s["project_id"] == project_id), None)
+    def series_for(source, metric, series_color=None):
+        output=[]
+        chosen=[p for p in projects if project_id is None or int(p["id"]) == project_id]
+        for idx,project in enumerate(chosen):
+            points=[]
+            markers=[]
+            month_values=[]
+            available_values=[]
+            for m in range(1,13):
+                value=monthly.get(int(project["id"]),{}).get(m,{}).get(source,{}).get(metric)
+                month_values.append({"month":month_labels[m-1],"value":float(value) if value is not None else None})
+                if value is not None:
+                    available_values.append(float(value))
+                    x=65+(m-1)*60
+                    y=270-(max(70,min(100,value))-70)*(200/30)
+                    points.append(f"{x:.1f},{y:.1f}")
+                    markers.append({"x":f"{x:.1f}","y":f"{y:.1f}","value":f"{value:.2f}","month":month_labels[m-1]})
+            if points:
+                output.append({"label":project["name"],"color":series_color or palette[idx%len(palette)],
+                               "points":" ".join(points),"markers":markers,"months":month_values,
+                               "latest":available_values[-1] if available_values else None})
+        return output
+    return render_template("accuracy_trends.html",year=year,project_id=project_id,site=site,sites=["Leyte","Manila"],
+        projects=projects,selected_project=selected_project,selected_summary=selected_summary,summaries=summaries,
+        insights=insights,month_labels=month_labels,internal_series=series_for("INTERNAL","accuracy"),
+        external_wc_series=series_for("EXTERNAL","accuracy","#2463eb"),external_woc_series=series_for("EXTERNAL","accuracy_woc","#0f9f91"),
+        db_status=db_status,year_options=list(range(current_year-2,current_year+2)))
+
+@app.get("/biller-classification")
+def biller_classification():
+    current_year = datetime.now().year
+    year = request.args.get("year", current_year, type=int)
+    project_id = request.args.get("project_id", type=int)
+    site = request.args.get("site") or None
+    source_type = (request.args.get("source_type") or "EXTERNAL").upper()
+    if source_type not in ("EXTERNAL", "INTERNAL"):
+        source_type = "EXTERNAL"
+    if site not in (None, "Leyte", "Manila"):
+        site = None
+
+    db_status = "Not configured"
+    projects, monthly_averages = [], {}
+    classification_names = ["Seasoned", "Intermediate", "Trainees"]
+    months = [
+        {"number": 1, "name": "Jan"}, {"number": 2, "name": "Feb"},
+        {"number": 3, "name": "Mar"}, {"number": 4, "name": "Apr"},
+        {"number": 5, "name": "May"}, {"number": 6, "name": "Jun"},
+        {"number": 7, "name": "Jul"}, {"number": 8, "name": "Aug"},
+        {"number": 9, "name": "Sep"}, {"number": 10, "name": "Oct"},
+        {"number": 11, "name": "Nov"}, {"number": 12, "name": "Dec"},
+    ]
+    if engine:
+        try:
+            with engine.begin() as conn:
+                ensure_daily_table(conn)
+                db_status = "Connected"
+                projects = get_accessible_projects()
+                if project_id is not None and not project_is_accessible(project_id):
+                    abort(403)
+                project_ids = [int(p["id"]) for p in projects]
+                if project_ids:
+                    result = conn.execute(text("""
+                        WITH external_classification AS (
+                            SELECT DISTINCT ON (
+                                d.project_id, COALESCE(d.site, ''),
+                                EXTRACT(MONTH FROM d.work_date)::INTEGER,
+                                lower(d.biller_name)
+                            )
+                                d.project_id, d.site,
+                                EXTRACT(MONTH FROM d.work_date)::INTEGER AS report_month,
+                                lower(d.biller_name) AS biller_key,
+                                CASE
+                                    WHEN lower(btrim(d.source_details ->> 'BILLER CLASSIFICATION')) = 'seasoned' THEN 'Seasoned'
+                                    WHEN lower(btrim(d.source_details ->> 'BILLER CLASSIFICATION')) = 'intermediate' THEN 'Intermediate'
+                                    WHEN lower(btrim(d.source_details ->> 'BILLER CLASSIFICATION')) IN ('trainee', 'trainees') THEN 'Trainees'
+                                    ELSE NULL
+                                END AS classification
+                            FROM daily_biller_accuracy d
+                            WHERE d.source_type = 'EXTERNAL'
+                              AND d.project_id = ANY(:project_ids)
+                              AND (:project_id IS NULL OR d.project_id = :project_id)
+                              AND (CAST(:site AS VARCHAR) IS NULL OR d.site = CAST(:site AS VARCHAR))
+                              AND EXTRACT(YEAR FROM d.work_date) = :year
+                            ORDER BY d.project_id, COALESCE(d.site, ''),
+                                EXTRACT(MONTH FROM d.work_date)::INTEGER,
+                                lower(d.biller_name), d.work_date DESC, d.imported_at DESC
+                        ),
+                        selected_accuracy AS (
+                            SELECT
+                                d.project_id, d.site,
+                                EXTRACT(MONTH FROM d.work_date)::INTEGER AS report_month,
+                                lower(d.biller_name) AS biller_key,
+                                d.accuracy_pct
+                            FROM daily_biller_accuracy d
+                            WHERE d.source_type = :source_type
+                              AND d.project_id = ANY(:project_ids)
+                              AND (:project_id IS NULL OR d.project_id = :project_id)
+                              AND (CAST(:site AS VARCHAR) IS NULL OR d.site = CAST(:site AS VARCHAR))
+                              AND EXTRACT(YEAR FROM d.work_date) = :year
+                              AND d.accuracy_pct IS NOT NULL
+                        )
+                        SELECT c.classification, a.report_month,
+                               AVG(a.accuracy_pct) AS average_accuracy
+                        FROM selected_accuracy a
+                        JOIN external_classification c
+                          ON c.project_id = a.project_id
+                         AND COALESCE(c.site, '') = COALESCE(a.site, '')
+                         AND c.report_month = a.report_month
+                         AND c.biller_key = a.biller_key
+                        WHERE c.classification IS NOT NULL
+                        GROUP BY c.classification, a.report_month
+                        ORDER BY c.classification, a.report_month
+                    """), {
+                        "project_ids": project_ids,
+                        "project_id": project_id,
+                        "site": site,
+                        "year": year,
+                        "source_type": source_type,
+                    }).mappings().all()
+                    for row in result:
+                        monthly_averages.setdefault(row["classification"], {})[
+                            int(row["report_month"])
+                        ] = float(row["average_accuracy"]) if row["average_accuracy"] is not None else None
+        except SQLAlchemyError:
+            db_status = "Connection error"
+
+    classification_rows = [
+        {"name": name, "values": monthly_averages.get(name, {})}
+        for name in classification_names
+    ]
+    selected_project = next((p for p in projects if p["id"] == project_id), None)
+    return render_template(
+        "biller_classification.html",
+        projects=projects,
+        project_id=project_id,
+        selected_project=selected_project,
+        site=site,
+        sites=["Leyte", "Manila"],
+        source_type=source_type,
+        year=year,
+        year_options=list(range(current_year - 2, current_year + 2)),
+        months=months,
+        classification_rows=classification_rows,
+        db_status=db_status,
+    )
+
+
+@app.get("/accuracy-per-field")
+def accuracy_per_field():
+    current_year = datetime.now().year
+    year = request.args.get("year", current_year, type=int)
+    project_id = request.args.get("project_id", type=int)
+    site = request.args.get("site") or None
+    if site not in (None, "Leyte", "Manila"):
+        site = None
+    db_status = "Not configured"
+    projects = []
+    rows = []
+    if engine:
+        try:
+            with engine.begin() as conn:
+                ensure_daily_table(conn)
+                conn.execute(text("SELECT 1"))
+                db_status = "Connected"
+                projects = get_accessible_projects()
+                if project_id is not None and not project_is_accessible(project_id):
+                    abort(403)
+                if project_id is not None:
+                    # Derive the field list from the individual ZB/ZC columns
+                    # actually present in imported EXTERNAL source_details.
+                    # SAIA's field accuracy uses the project's audited denominator;
+                    # other projects retain counts only until their own formula is confirmed.
+                    rows = conn.execute(
+                        text("""
+                            WITH monthly_audited AS (
+                                SELECT
+                                    EXTRACT(MONTH FROM work_date)::INTEGER AS report_month,
+                                    SUM(audited) AS audited_total
+                                FROM daily_biller_accuracy
+                                WHERE project_id = :project_id
+                                  AND (CAST(:site AS VARCHAR) IS NULL OR site = CAST(:site AS VARCHAR))
+                                  AND source_type = 'EXTERNAL'
+                                  AND EXTRACT(YEAR FROM work_date) = :year
+                                GROUP BY EXTRACT(MONTH FROM work_date)
+                            ),
+                            monthly_field_errors AS (
+                                SELECT
+                                    EXTRACT(MONTH FROM d.work_date)::INTEGER AS report_month,
+                                    kv.key AS field_name,
+                                    SUM(
+                                        CASE
+                                            WHEN jsonb_typeof(kv.value) = 'number'
+                                                THEN (kv.value #>> '{}')::NUMERIC
+                                            WHEN jsonb_typeof(kv.value) = 'string'
+                                                 AND (kv.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?$'
+                                                THEN (kv.value #>> '{}')::NUMERIC
+                                            ELSE 0
+                                        END
+                                    ) AS error_count
+                                FROM daily_biller_accuracy d
+                                CROSS JOIN LATERAL jsonb_each(d.source_details) AS kv(key, value)
+                                WHERE d.project_id = :project_id
+                                  AND (CAST(:site AS VARCHAR) IS NULL OR d.site = CAST(:site AS VARCHAR))
+                                  AND d.source_type = 'EXTERNAL'
+                                  AND EXTRACT(YEAR FROM d.work_date) = :year
+                                  AND regexp_replace(lower(kv.key), '[^a-z0-9]', '', 'g') ~ '^(zb|zc)[0-9]+'
+                                GROUP BY EXTRACT(MONTH FROM d.work_date), kv.key
+                            )
+                            SELECT
+                                f.report_month,
+                                f.field_name,
+                                f.error_count,
+                                a.audited_total,
+                                CASE
+                                    WHEN :is_saia AND a.audited_total > 0
+                                        THEN ((a.audited_total - f.error_count) / a.audited_total) * 100
+                                    ELSE NULL
+                                END AS field_accuracy
+                            FROM monthly_field_errors f
+                            LEFT JOIN monthly_audited a
+                              ON a.report_month = f.report_month
+                            ORDER BY f.field_name, f.report_month
+                        """),
+                        {
+                            "project_id": project_id,
+                            "year": year,
+                            "site": site,
+                            "is_saia": bool(next(
+                                (str(p["name"]).strip().upper() == "SAIA" for p in projects if p["id"] == project_id),
+                                False
+                            )),
+                        },
+                    ).mappings().all()
+        except SQLAlchemyError:
+            db_status = "Connection error"
+    selected_project = next((p for p in projects if p["id"] == project_id), None)
+    field_names = sorted({r["field_name"] for r in rows})
+    return render_template(
+        "accuracy_per_field.html",
+        year=year,
+        project_id=project_id,
+        site=site,
+        sites=["Leyte", "Manila"],
+        projects=projects,
+        selected_project=selected_project,
+        rows=rows,
+        field_names=field_names,
+        db_status=db_status,
+    )
+
+# Daily source imports are stored independently for INTERNAL and EXTERNAL.
+# This additive table does not alter or delete existing monthly/history tables.
+def ensure_daily_table(conn):
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS daily_accuracy (
+            id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT NOT NULL REFERENCES projects(id),
+            source_type VARCHAR(10) NOT NULL CHECK (source_type IN ('INTERNAL','EXTERNAL')),
+            work_date DATE NOT NULL,
+            billed_processed NUMERIC(14,2) NOT NULL,
+            audited NUMERIC(14,2) NOT NULL,
+            error_count NUMERIC(14,2) NOT NULL,
+            source_file VARCHAR(255) NOT NULL,
+            imported_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            UNIQUE (project_id, source_type, work_date)
+        )
+    """))
+    # New per-biller table is additive: existing daily_accuracy rows remain intact.
+    # Monthly reporting prefers biller-level rows for a date, falling back to legacy rows
+    # only when that source/date has no biller-level imports.
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS daily_biller_accuracy (
+            id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT NOT NULL REFERENCES projects(id),
+            source_type VARCHAR(10) NOT NULL CHECK (source_type IN ('INTERNAL','EXTERNAL')),
+            work_date DATE NOT NULL,
+            biller_name VARCHAR(120) NOT NULL,
+            billed_processed NUMERIC(14,2),
+            audited NUMERIC(14,2),
+            error_count NUMERIC(14,2),
+            source_file VARCHAR(255) NOT NULL,
+            imported_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            UNIQUE (project_id, source_type, work_date, biller_name)
+        )
+    """))
+    conn.execute(text("""
+        ALTER TABLE daily_biller_accuracy
+        ADD COLUMN IF NOT EXISTS source_details JSONB NOT NULL DEFAULT '{}'::jsonb
+    """))
+    conn.execute(text("""
+        ALTER TABLE daily_accuracy ADD COLUMN IF NOT EXISTS site VARCHAR(20)
+    """))
+    conn.execute(text("""
+        ALTER TABLE daily_biller_accuracy ADD COLUMN IF NOT EXISTS site VARCHAR(20)
+    """))
+    # Backfill from workbook SITE metadata only; records without a source value remain NULL.
+    conn.execute(text("""
+        UPDATE daily_biller_accuracy
+        SET site = CASE
+            WHEN lower(btrim(source_details ->> 'SITE')) IN ('leyte','manila')
+                THEN initcap(lower(btrim(source_details ->> 'SITE')))
+            ELSE site
+        END
+        WHERE site IS NULL AND source_details ? 'SITE'
+    """))
+    conn.execute(text("""
+        ALTER TABLE daily_biller_accuracy
+        DROP CONSTRAINT IF EXISTS daily_biller_accuracy_project_id_source_type_work_date_biller_name_key
+    """))
+    conn.execute(text("""
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_biller_accuracy_site
+        ON daily_biller_accuracy(project_id, source_type, work_date, biller_name, site)
+    """))
+    conn.execute(text("""
+        ALTER TABLE daily_accuracy
+        DROP CONSTRAINT IF EXISTS daily_accuracy_project_id_source_type_work_date_key
+    """))
+    conn.execute(text("""
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_accuracy_site
+        ON daily_accuracy(project_id, source_type, work_date, site)
+    """))
+    conn.execute(text("""
+        ALTER TABLE daily_biller_accuracy
+        ADD COLUMN IF NOT EXISTS accuracy_pct NUMERIC(9,4),
+        ADD COLUMN IF NOT EXISTS accuracy_woc_pct NUMERIC(9,4),
+        ADD COLUMN IF NOT EXISTS source_details JSONB NOT NULL DEFAULT '{}'::jsonb
+    """))
+    # Blank source values are valid: preserve the row and store NULL, never calculate a substitute.
+    # Relaxing NOT NULL is additive and preserves every existing imported record.
+    conn.execute(text("""
+        ALTER TABLE daily_biller_accuracy
+        ALTER COLUMN billed_processed DROP NOT NULL,
+        ALTER COLUMN audited DROP NOT NULL,
+        ALTER COLUMN error_count DROP NOT NULL
+    """))
+    # Project-wide ACT External rows are stored separately from individual biller rows.
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS daily_project_accuracy (
+            id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT NOT NULL REFERENCES projects(id),
+            source_type VARCHAR(10) NOT NULL CHECK (source_type IN ('INTERNAL','EXTERNAL')),
+            work_date DATE NOT NULL,
+            site VARCHAR(20) NOT NULL,
+            billed_processed NUMERIC(14,2),
+            audited NUMERIC(14,2),
+            error_count NUMERIC(14,2),
+            disputes NUMERIC(14,2),
+            accuracy_pct NUMERIC(9,4),
+            accuracy_woc_pct NUMERIC(9,4),
+            source_details JSONB NOT NULL DEFAULT '{}'::jsonb,
+            source_file VARCHAR(255) NOT NULL,
+            imported_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            UNIQUE (project_id, source_type, work_date, site)
+        )
+    """))
+    conn.execute(text("ALTER TABLE daily_project_accuracy ADD COLUMN IF NOT EXISTS disputes NUMERIC(14,2)"))
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS daily_import_history (
+            id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT REFERENCES projects(id),
+            source_type VARCHAR(10) NOT NULL CHECK (source_type IN ('INTERNAL','EXTERNAL')),
+            source_file VARCHAR(255) NOT NULL,
+            rows_read INTEGER NOT NULL DEFAULT 0,
+            rows_imported INTEGER NOT NULL DEFAULT 0,
+            status VARCHAR(20) NOT NULL,
+            notes TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    """))
+    conn.execute(text("ALTER TABLE daily_import_history ADD COLUMN IF NOT EXISTS project_id BIGINT REFERENCES projects(id)"))
+
+
+HEADER_ALIASES = {}
+
+INTERNAL_DETAIL_EXCLUSIONS = {
+    "date", "name", "user", "billsprocessed", "audited", "error", "accuracy",
+}
+EXTERNAL_DETAIL_EXCLUSIONS = {
+    "fields", "errorcategory", "rootcause", "date", "name", "user",
+    "billsprocessed", "audited", "error", "perauditedaccuracy",
+    "perauditedaccuracywoc",
+}
+
+
+def normalized_header(value):
+    return re.sub(r"[^a-z0-9]", "", str(value or "").strip().lower())
+
+
+def parse_work_date(value):
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, (int, float)):
+        from openpyxl.utils.datetime import from_excel
+        return from_excel(value).date().isoformat()
+    raw = str(value or "").strip()
+    if not raw:
+        raise ValueError("Missing DATE")
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%d/%m/%Y", "%d-%b-%Y", "%b %d, %Y"):
+        try:
+            return datetime.strptime(raw, fmt).date().isoformat()
+        except ValueError:
+            continue
+    raise ValueError(f"Unrecognized DATE: {raw}")
+
+
+def parse_number(value, label, non_numeric_as_blank=False):
+    if value is None or str(value).strip() == "":
+        return None
+    try:
+        number = float(str(value).replace(",", "").replace("%", "").strip())
+    except (TypeError, ValueError):
+        if non_numeric_as_blank:
+            return None
+        raise ValueError(f"{label} must be numeric")
+    if number < 0:
+        raise ValueError(f"{label} cannot be negative")
+    # Source zeroes represent blank/unreported values in imported workbooks.
+    return None if number == 0 else number
+
+
+def is_zero_import_value(value):
+    """True for numeric zero values (including numeric strings and 0%)."""
+    if value is None or isinstance(value, bool):
+        return False
+    try:
+        return float(str(value).replace(",", "").replace("%", "").strip()) == 0
+    except (TypeError, ValueError):
+        return False
+
+
+def read_ods_stream(raw):
+    """Read every ODS worksheet so imports can locate the actual data sheet."""
+    table_ns = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+    office_ns = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
+    text_ns = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
+    cell_tags = {table_ns + "table-cell", table_ns + "covered-table-cell"}
+    try:
+        with zipfile.ZipFile(BytesIO(raw)) as archive:
+            root = ET.fromstring(archive.read("content.xml"))
+    except (zipfile.BadZipFile, KeyError, ET.ParseError, ValueError) as exc:
+        raise ValueError(f"Unable to read ODS workbook: {exc}")
+
+    sheets = []
+    spreadsheet = root.find(office_ns + "body")
+    spreadsheet = spreadsheet.find(office_ns + "spreadsheet") if spreadsheet is not None else None
+    if spreadsheet is None:
+        raise ValueError("Workbook has no worksheets or data")
+
+    for table in spreadsheet.findall(table_ns + "table"):
+        sheet_name = table.get(table_ns + "name", f"Sheet {len(sheets) + 1}")
+        table_rows = []
+        for row in table.findall(table_ns + "table-row"):
+            values = []
+            for cell in list(row):
+                if cell.tag not in cell_tags:
+                    continue
+                repeat = int(cell.get(table_ns + "number-columns-repeated", "1") or "1")
+                repeat = max(1, min(repeat, 1000))
+                value_type = cell.get(office_ns + "value-type", "")
+                value = cell.get(office_ns + "value")
+                if value_type in ("float", "currency", "percentage") and value is not None:
+                    try:
+                        number = float(value)
+                        value = int(number) if number.is_integer() else number
+                    except ValueError:
+                        pass
+                elif value_type == "boolean":
+                    value = cell.get(office_ns + "boolean-value") == "true"
+                elif value_type == "date":
+                    value = cell.get(office_ns + "date-value") or value
+                elif value_type in ("string", "") or value is None:
+                    paragraphs = ["".join(p.itertext()) for p in cell.iter(text_ns + "p")]
+                    text_value = "\n".join(paragraphs).strip()
+                    value = text_value if text_value else value
+                values.extend([value] * repeat)
+            row_repeat = int(row.get(table_ns + "number-rows-repeated", "1") or "1")
+            table_rows.extend([values] * max(1, min(row_repeat, 1000)))
+        sheets.append((sheet_name, table_rows))
+    if not sheets:
+        raise ValueError("Workbook has no worksheets or data")
+    return sheets
+
+
+def read_workbook_rows(file_storage, source_type=None, selected_project=None):
+    filename = (file_storage.filename or "").lower()
+    raw = file_storage.read()
+    tables = []
+    if filename.endswith(".xlsx"):
+        from openpyxl import load_workbook
+        wb = load_workbook(BytesIO(raw), read_only=True, data_only=True)
+        if not wb.worksheets:
+            raise ValueError("Workbook has no worksheets")
+        for ws in wb.worksheets:
+            tables.append((ws.title, list(ws.iter_rows(values_only=True))))
+        wb.close()
+    elif filename.endswith(".ods"):
+        tables.extend(read_ods_stream(raw))
+    else:
+        raise ValueError("Only .xlsx and .ods files are supported.")
+
+    project_wide_act = (
+        str(source_type or "").upper() == "EXTERNAL"
+        and normalized_header(selected_project) == "act"
+    )
+
+    def header_score(row):
+        found = {normalized_header(value) for value in row if value is not None}
+        required = {"date", "billsprocessed", "audited", "error", "site"}
+        if str(source_type or "").upper() == "INTERNAL":
+            required.add("accuracy")
+            biller_present = "user" in found or "name" in found
+            return len(required.intersection(found)) + int(biller_present), len(required) + 1
+        if project_wide_act:
+            required.update({"perauditedaccuracy", "perauditedaccuracywoc"})
+            return len(required.intersection(found)), len(required)
+        required.update({"perauditedaccuracy", "perauditedaccuracywoc"})
+        biller_present = "user" in found or "name" in found
+        return len(required.intersection(found)) + int(biller_present), len(required) + 1
+
+    # Workbooks may have a cover/instructions sheet or title rows above the
+    # actual column headings. Locate the worksheet and row containing the
+    # expected import headers instead of assuming the active sheet's first row.
+    best = None
+    for sheet_name, table_rows in tables:
+        for row_index, candidate in enumerate(table_rows[:30]):
+            score, maximum = header_score(candidate or [])
+            if best is None or score > best["score"]:
+                best = {
+                    "score": score,
+                    "maximum": maximum,
+                    "sheet": sheet_name,
+                    "rows": table_rows,
+                    "header_index": row_index,
+                }
+            if score == maximum:
+                break
+
+    if best and best["score"] >= min(4, best["maximum"]):
+        header_index = best["header_index"]
+        headers = best["rows"][header_index]
+        rows = best["rows"][header_index + 1:]
+    else:
+        # Preserve the existing validation message when no recognizable
+        # header row is present.
+        headers, rows = tables[0][1][0], tables[0][1][1:]
+
+    if not headers:
+        raise ValueError("The workbook does not contain a recognizable header row. Check the selected worksheet.")
+    return list(headers), rows
+
+def parse_daily_workbook(file_storage, source_type, selected_project):
+    headers, data_rows = read_workbook_rows(file_storage, source_type, selected_project)
+    positions = {}
+    for i, heading in enumerate(headers):
+        key = normalized_header(heading)
+        if key and key not in positions:
+            positions[key] = i
+
+    def find(*names):
+        for name in names:
+            if normalized_header(name) in positions:
+                return positions[normalized_header(name)]
+        return None
+
+    date_i, billed_i, audited_i, error_i = (
+        find("DATE"), find("BILLS PROCESSED"), find("AUDITED"), find("ERROR")
+    )
+    site_i = find("SITE")
+    dispute_i = find("DISPUTE - WOC", "DISPUTE WOC")
+    user_i, name_i = find("USER"), find("NAME")
+    biller_i = user_i if user_i is not None else name_i
+    project_wide_act = source_type == "EXTERNAL" and normalized_header(selected_project) == "act"
+    if source_type == "INTERNAL":
+        accuracy_i = find("ACCURACY")
+        required = {"DATE": date_i, "USER or NAME": biller_i, "BILLS PROCESSED": billed_i,
+                    "AUDITED": audited_i, "ERROR": error_i, "ACCURACY": accuracy_i}
+        excluded = INTERNAL_DETAIL_EXCLUSIONS
+    else:
+        accuracy_i = find("PER AUDITED ACCURACY")
+        accuracy_woc_i = find("PER AUDITED ACCURACY - WOC")
+        required = {"DATE": date_i, "BILLS PROCESSED": billed_i,
+                    "AUDITED": audited_i, "ERROR": error_i,
+                    "PER AUDITED ACCURACY": accuracy_i,
+                    "PER AUDITED ACCURACY - WOC": accuracy_woc_i}
+        if not project_wide_act:
+            required["USER or NAME"] = biller_i
+        excluded = EXTERNAL_DETAIL_EXCLUSIONS
+    if site_i is None:
+        required["SITE"] = None
+    missing = [k for k,v in required.items() if v is None]
+    if missing:
+        raise ValueError(f"{source_type} workbook is missing required column(s): "+", ".join(missing))
+
+    def value_at(row, idx):
+        return row[idx] if idx is not None and idx < len(row) else None
+
+    parsed, errors = [], []
+    for row_no,row in enumerate(data_rows,start=2):
+        if not row or all(v is None or str(v).strip()=="" for v in row):
+            continue
+        try:
+            biller = str(value_at(row,biller_i) or "").strip() if biller_i is not None else ""
+            if not project_wide_act and not biller:
+                continue
+            display_name = str(value_at(row,name_i) or "").strip() if name_i is not None else biller
+            site_value = str(value_at(row, site_i) or "").strip()
+            if site_value.casefold() not in ("leyte", "manila"):
+                raise ValueError(f"SITE must be Leyte or Manila (found: {site_value or 'blank'})")
+            site_value = "Leyte" if site_value.casefold() == "leyte" else "Manila"
+            details={}
+            if display_name:
+                details["Biller Display Name"] = display_name
+            details["SITE"] = site_value
+            classification_value = str(value_at(row, find("BILLER CLASSIFICATION")) or "").strip() if source_type == "EXTERNAL" else None
+            for idx,heading in enumerate(headers):
+                key=normalized_header(heading)
+                if not key or key in excluded or idx>=len(row):
+                    continue
+                v=row[idx]
+                if v is None or str(v).strip()=="" or is_zero_import_value(v):
+                    continue
+                if isinstance(v,(datetime,date)):
+                    v=v.isoformat()
+                elif not isinstance(v,(str,int,float,bool)):
+                    v=str(v)
+                details[str(heading).strip()[:120]]=v
+            if source_type == "EXTERNAL":
+                details["BILLER CLASSIFICATION"] = classification_value
+            accuracy=parse_number(value_at(row,accuracy_i),"Source Accuracy")
+            accuracy_woc = None
+            if source_type == "EXTERNAL":
+                accuracy_woc = parse_number(value_at(row,accuracy_woc_i),"Source Accuracy - WOC")
+            if accuracy is not None and accuracy>100:
+                raise ValueError("Source Accuracy cannot exceed 100")
+            if accuracy_woc is not None and accuracy_woc>100:
+                raise ValueError("Source Accuracy - WOC cannot exceed 100")
+            parsed.append({
+                "biller_name":(biller[:120] if biller else None),"display_name":display_name[:120],
+                "project":selected_project,"site":site_value,"work_date":parse_work_date(value_at(row,date_i)),
+                "billed_processed":parse_number(
+                    value_at(row,billed_i),"BILLS PROCESSED",non_numeric_as_blank=True
+                ),
+                "audited":parse_number(
+                    value_at(row,audited_i),"AUDITED",non_numeric_as_blank=True
+                ),
+                "error_count":parse_number(value_at(row,error_i),"ERROR"),
+                "disputes":parse_number(value_at(row,dispute_i),"DISPUTE - WOC") if source_type == "EXTERNAL" else None,
+                "accuracy_pct":accuracy,"accuracy_woc_pct":accuracy_woc,
+                "source_details":details,"row_number":row_no,
+            })
+        except (ValueError,IndexError) as exc:
+            errors.append(f"Row {row_no}: {exc}")
+    if not parsed and not errors:
+        raise ValueError("No biller data rows found below the headers")
+    if errors:
+        raise ValueError(" | ".join(errors[:10]))
+    if len(parsed)>10000:
+        raise ValueError("Maximum 10,000 biller rows per upload")
+    return parsed
+
+
+@app.route("/upload/<source_type>", methods=["GET", "POST"])
+def daily_upload(source_type):
+    source_type=source_type.upper()
+    if source_type not in ("INTERNAL","EXTERNAL"):
+        return "Not found",404
+    if not engine:
+        flash("Database is not configured.","error")
+        return render_template("daily_upload.html",source_type=source_type,db_status="Not configured",preview=None,projects=[])
+    try:
+        with engine.begin() as conn:
+            ensure_daily_table(conn)
+            projects=get_accessible_projects()
+    except SQLAlchemyError:
+        flash("Unable to connect to the database.","error")
+        return render_template("daily_upload.html",source_type=source_type,db_status="Connection error",preview=None,projects=[])
+    if request.method=="POST":
+        upload=request.files.get("workbook")
+        project_id=request.form.get("project_id",type=int)
+        project=next((p for p in projects if p["id"]==project_id),None)
+        if not upload or not upload.filename:
+            flash("Choose an .xlsx or .ods workbook first.","error")
+        elif not upload.filename.lower().endswith((".xlsx",".ods")):
+            flash("Only .xlsx and .ods files are supported.","error")
+        elif not project:
+            flash("Select the project before uploading.","error")
+        else:
+            try:
+                rows=parse_daily_workbook(upload,source_type,project["name"])
+                for row in rows:
+                    row["project_id"]=project["id"]
+                # Keep only the latest unconfirmed preview per user/source.
+                # Repeated uploads must not accumulate large parsed workbooks in RAM.
+                for old_token, old_pending in list(PENDING_IMPORTS.items()):
+                    if (old_pending.get("user_id") == g.user["id"]
+                            and old_pending.get("source_type") == source_type):
+                        PENDING_IMPORTS.pop(old_token, None)
+                token=secrets.token_urlsafe(24)
+                PENDING_IMPORTS[token]={"source_type":source_type,"rows":rows,
+                    "filename":upload.filename[:255],"project_id":project["id"],"project_name":project["name"],"user_id":g.user["id"]}
+                session[f"daily_preview_token_{source_type}"]=token
+                record_label = "project-wide record(s)" if source_type == "EXTERNAL" and project["name"].strip().upper() == "ACT" else "biller record(s)"
+                flash(f"Validated {len(rows)} {source_type} {record_label} for {project['name']}. Review before importing.","success")
+            except Exception as exc:
+                flash(str(exc),"error")
+    token=session.get(f"daily_preview_token_{source_type}")
+    pending=PENDING_IMPORTS.get(token) if token else None
+    return render_template("daily_upload.html",source_type=source_type,db_status="Connected",
+        preview=pending["rows"][:25] if pending else None,
+        preview_count=len(pending["rows"]) if pending else 0,
+        filename=pending["filename"] if pending else None,projects=projects,
+        selected_project_id=pending["project_id"] if pending else None)
+
+
+@app.post("/upload/<source_type>/confirm")
+def confirm_daily_upload(source_type):
+    source_type=source_type.upper()
+    if source_type not in ("INTERNAL","EXTERNAL"):
+        return "Not found",404
+    token=session.get(f"daily_preview_token_{source_type}")
+    pending=PENDING_IMPORTS.get(token) if token else None
+    if not pending or pending["source_type"]!=source_type or pending.get("user_id")!=g.user["id"] or not project_is_accessible(pending.get("project_id")):
+        flash("Preview expired. Please upload the workbook again.","error")
+        return redirect(url_for("daily_upload",source_type=source_type))
+    rows,filename=pending["rows"],pending["filename"]
+    try:
+        with engine.begin() as conn:
+            ensure_daily_table(conn)
+            for row in rows:
+                if source_type == "EXTERNAL" and row["project"].strip().upper() == "ACT" and not row["biller_name"]:
+                    conn.execute(text("""
+                        INSERT INTO daily_project_accuracy
+                          (project_id,source_type,site,work_date,billed_processed,audited,error_count,disputes,
+                           accuracy_pct,accuracy_woc_pct,source_details,source_file)
+                        VALUES (:project_id,:source_type,:site,:work_date,:billed_processed,:audited,
+                           :error_count,:disputes,:accuracy_pct,:accuracy_woc_pct,CAST(:source_details AS JSONB),:source_file)
+                        ON CONFLICT (project_id,source_type,work_date,site)
+                        DO UPDATE SET billed_processed=EXCLUDED.billed_processed,
+                          audited=EXCLUDED.audited,error_count=EXCLUDED.error_count,disputes=EXCLUDED.disputes,
                           accuracy_pct=EXCLUDED.accuracy_pct,accuracy_woc_pct=EXCLUDED.accuracy_woc_pct,
                           source_details=EXCLUDED.source_details,source_file=EXCLUDED.source_file,imported_at=NOW()
                     """),{**row,"source_type":source_type,
