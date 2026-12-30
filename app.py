@@ -1211,8 +1211,8 @@ def dashboard():
             else:
                 for index, project in enumerate(projects):
                     chart_rows = monthly_rows_for(project["id"], site)
-                    values = {int(r["report_month"]): number(r["external_accuracy_wc"])
-                              for r in chart_rows if r.get("external_accuracy_wc") is not None}
+                    values = {int(r["report_month"]): number(r["external_accuracy_woc"])
+                              for r in chart_rows if r.get("external_accuracy_woc") is not None}
                     points, markers = [], []
                     for month_num, value in sorted(values.items()):
                         x = 58 + (month_num - 1) * 59
