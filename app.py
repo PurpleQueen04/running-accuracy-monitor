@@ -1481,68 +1481,56 @@ def is_zero_import_value(value):
 
 
 def read_ods_stream(raw):
-    """Read the first ODS sheet row-by-row to avoid loading a full Pandas frame."""
+    """Read every ODS worksheet so imports can locate the actual data sheet."""
     table_ns = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
     office_ns = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
     text_ns = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
-    row_tag = table_ns + "table-row"
-    table_tag = table_ns + "table"
     cell_tags = {table_ns + "table-cell", table_ns + "covered-table-cell"}
-
-    def rows():
-        try:
-            archive = zipfile.ZipFile(BytesIO(raw))
-            stream = archive.open("content.xml")
-            try:
-                in_first_table = False
-                found_table = False
-                for event, elem in ET.iterparse(stream, events=("start", "end")):
-                    if event == "start" and elem.tag == table_tag and not found_table:
-                        in_first_table = True
-                        found_table = True
-                        continue
-                    if event == "end" and elem.tag == row_tag and in_first_table:
-                        values = []
-                        for cell in list(elem):
-                            if cell.tag not in cell_tags:
-                                continue
-                            repeat = int(cell.get(table_ns + "number-columns-repeated", "1") or "1")
-                            repeat = max(1, min(repeat, 1000))
-                            value_type = cell.get(office_ns + "value-type", "")
-                            value = cell.get(office_ns + "value")
-                            if value_type in ("float", "currency", "percentage") and value is not None:
-                                try:
-                                    number = float(value)
-                                    value = int(number) if number.is_integer() else number
-                                except ValueError:
-                                    pass
-                            elif value_type == "boolean":
-                                value = cell.get(office_ns + "boolean-value") == "true"
-                            elif value_type == "date":
-                                value = cell.get(office_ns + "date-value") or value
-                            elif value_type in ("string", "") or value is None:
-                                paragraphs = []
-                                for paragraph in cell.iter(text_ns + "p"):
-                                    paragraphs.append("".join(paragraph.itertext()))
-                                text_value = "\n".join(paragraphs).strip()
-                                value = text_value if text_value else value
-                            values.extend([value] * repeat)
-                        yield values
-                        elem.clear()
-                    elif event == "end" and elem.tag == table_tag and in_first_table:
-                        break
-            finally:
-                stream.close()
-                archive.close()
-        except (zipfile.BadZipFile, KeyError, ET.ParseError, ValueError) as exc:
-            raise ValueError(f"Unable to read ODS workbook: {exc}")
-
-    iterator = rows()
     try:
-        headers = next(iterator)
-    except StopIteration:
+        with zipfile.ZipFile(BytesIO(raw)) as archive:
+            root = ET.fromstring(archive.read("content.xml"))
+    except (zipfile.BadZipFile, KeyError, ET.ParseError, ValueError) as exc:
+        raise ValueError(f"Unable to read ODS workbook: {exc}")
+
+    sheets = []
+    spreadsheet = root.find(office_ns + "body")
+    spreadsheet = spreadsheet.find(office_ns + "spreadsheet") if spreadsheet is not None else None
+    if spreadsheet is None:
         raise ValueError("Workbook has no worksheets or data")
-    return headers, iterator
+
+    for table in spreadsheet.findall(table_ns + "table"):
+        sheet_name = table.get(table_ns + "name", f"Sheet {len(sheets) + 1}")
+        table_rows = []
+        for row in table.findall(table_ns + "table-row"):
+            values = []
+            for cell in list(row):
+                if cell.tag not in cell_tags:
+                    continue
+                repeat = int(cell.get(table_ns + "number-columns-repeated", "1") or "1")
+                repeat = max(1, min(repeat, 1000))
+                value_type = cell.get(office_ns + "value-type", "")
+                value = cell.get(office_ns + "value")
+                if value_type in ("float", "currency", "percentage") and value is not None:
+                    try:
+                        number = float(value)
+                        value = int(number) if number.is_integer() else number
+                    except ValueError:
+                        pass
+                elif value_type == "boolean":
+                    value = cell.get(office_ns + "boolean-value") == "true"
+                elif value_type == "date":
+                    value = cell.get(office_ns + "date-value") or value
+                elif value_type in ("string", "") or value is None:
+                    paragraphs = ["".join(p.itertext()) for p in cell.iter(text_ns + "p")]
+                    text_value = "\n".join(paragraphs).strip()
+                    value = text_value if text_value else value
+                values.extend([value] * repeat)
+            row_repeat = int(row.get(table_ns + "number-rows-repeated", "1") or "1")
+            table_rows.extend([values] * max(1, min(row_repeat, 1000)))
+        sheets.append((sheet_name, table_rows))
+    if not sheets:
+        raise ValueError("Workbook has no worksheets or data")
+    return sheets
 
 
 def read_workbook_rows(file_storage, source_type=None, selected_project=None):
@@ -1558,8 +1546,7 @@ def read_workbook_rows(file_storage, source_type=None, selected_project=None):
             tables.append((ws.title, list(ws.iter_rows(values_only=True))))
         wb.close()
     elif filename.endswith(".ods"):
-        headers, rows = read_ods_stream(raw)
-        tables.append(("first worksheet", [headers, *list(rows)]))
+        tables.extend(read_ods_stream(raw))
     else:
         raise ValueError("Only .xlsx and .ods files are supported.")
 
