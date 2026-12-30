@@ -59,31 +59,29 @@
     </div>
     {% if trend_series %}
     <div class="trend-chart-wrap" style="padding:8px 14px 0 8px;overflow-x:auto">
-      <svg class="trend-chart" viewBox="0 0 760 290" role="img" aria-label="Monthly accuracy trend chart. Hover over any monthly dot to see all three accuracy values for that month." style="display:block;width:100%;min-width:620px;height:auto;overflow:visible">
-        <style>
-          .trend-chart .chart-point { cursor: crosshair; transition: r .12s ease; }
-          .trend-chart .chart-point:hover { r: 7px; }
-          .trend-chart .chart-hover-guide { opacity: 0; pointer-events: none; }
-          .trend-chart .chart-point:hover + .chart-hover-guide { opacity: 1; }
-        </style>
-        {% for tick in [80,85,90,95,100] %}
-          <line x1="48" x2="730" y1="{{ 210 - (tick - 80) * 8 }}" y2="{{ 210 - (tick - 80) * 8 }}" stroke="#dfe5ec" stroke-width="1"/>
-          <text x="39" y="{{ 214 - (tick - 80) * 8 }}" text-anchor="end" class="chart-axis-label" font-size="11">{{ tick }}.00</text>
+      {% set bar_width = [18, 42 / (trend_series|length)]|min %}
+      <svg class="trend-chart" viewBox="0 0 760 300" role="img" aria-label="Monthly grouped column chart comparing accuracy metrics. Hover over a bar to see its exact percentage." style="display:block;width:100%;min-width:620px;height:auto;overflow:visible">
+        {% for tick in [50,60,70,80,90,100] %}
+          {% set y = 245 - (tick - 50) * 3.94 %}
+          <line x1="48" x2="730" y1="{{ y }}" y2="{{ y }}" stroke="#dfe5ec" stroke-width="1"/>
+          <text x="39" y="{{ y + 4 }}" text-anchor="end" class="chart-axis-label" font-size="11">{{ tick }}%</text>
         {% endfor %}
         {% for month in month_labels %}
-          <text x="{{ 58 + loop.index0 * 59 }}" y="246" text-anchor="end" class="chart-axis-label" font-size="10" transform="rotate(-42 {{ 58 + loop.index0 * 59 }} 246)">{{ month }}</text>
+          {% set x = 58 + loop.index0 * 59 %}
+          <text x="{{ x }}" y="272" text-anchor="middle" class="chart-axis-label" font-size="10">{{ month }}</text>
         {% endfor %}
         {% for series in trend_series %}
-          <polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+          {% set offset = (loop.index0 - (trend_series|length - 1) / 2) * bar_width %}
           {% for marker in series.markers %}
-            {% set label_offset = -20 if 'WC' in series.label else (22 if 'WOC' in series.label else 0) %}
-            <circle class="chart-point" cx="{{ marker.x }}" cy="{{ marker.y }}" r="5" fill="{{ series.color }}" stroke="#ffffff" stroke-width="2">
+            {% set value = marker.value|float %}
+            {% set safe_value = [50, [100, value]|min]|max %}
+            {% set bar_y = 245 - (safe_value - 50) * 3.94 %}
+            <rect x="{{ marker.x|float + offset - bar_width / 2 }}" y="{{ bar_y }}" width="{{ bar_width - 1 }}" height="{{ 245 - bar_y }}" rx="2" fill="{{ series.color }}" opacity="0.92">
               <title>{{ series.label }} · {{ marker.title }}</title>
-            </circle>
-            <line class="chart-hover-guide" x1="{{ marker.x }}" x2="{{ marker.x }}" y1="50" y2="210" stroke="{{ series.color }}" stroke-width="1.2" stroke-dasharray="4 4"/>
-            <text x="{{ marker.x }}" y="{{ [52, [208, marker.y|float + label_offset]|min]|max }}" text-anchor="middle" fill="{{ series.color }}" font-size="10.5" font-weight="700" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke" pointer-events="none">{{ marker.value }}%</text>
+            </rect>
           {% endfor %}
         {% endfor %}
+        <line x1="48" x2="730" y1="245" y2="245" stroke="#9aa6b2" stroke-width="1"/>
       </svg>
     </div>
     <div class="trend-legend">
