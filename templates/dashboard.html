@@ -43,6 +43,8 @@
   {% set latest_internal = (selected_rows | selectattr('internal_accuracy', 'ne', none) | list | last) %}
   <article><span>EXTERNAL ACCURACY · WC</span><strong>{% if latest_wc %}{{ '%.2f'|format(latest_wc.external_accuracy_wc|float) }}%{% else %}—{% endif %}</strong><small>Latest available month</small></article>
   <article><span>EXTERNAL ACCURACY · WOC</span><strong>{% if latest_woc %}{{ '%.2f'|format(latest_woc.external_accuracy_woc|float) }}%{% else %}—{% endif %}</strong><small>Latest available month</small></article>
+  {% set latest_projected_woc = (selected_rows | selectattr('external_projected_woc', 'ne', none) | list | last) %}
+  <article><span>EXTERNAL ACCURACY · PROJECTED WOC</span><strong>{% if latest_projected_woc %}{{ '%.2f'|format(latest_projected_woc.external_projected_woc|float) }}%{% else %}—{% endif %}</strong><small>Latest available month</small></article>
   <article><span>INTERNAL ACCURACY</span><strong>{% if latest_internal %}{{ '%.2f'|format(latest_internal.internal_accuracy|float) }}%{% else %}—{% endif %}</strong><small>Latest available month</small></article>
 </section>
 {% else %}
@@ -125,7 +127,7 @@
       <thead><tr>
         <th>{% if selected_project %}SITE{% else %}PROJECT{% endif %}</th>
         <th>BILLED</th><th>AUDITED</th><th>ERRORS</th><th>DISPUTES</th>
-        <th>EXTERNAL WC</th><th>EXTERNAL WOC</th><th>INTERNAL</th><th>STATUS</th>
+        <th>EXTERNAL WC</th><th>EXTERNAL WOC</th><th>PROJECTED WOC</th><th>INTERNAL</th><th>STATUS</th>
       </tr></thead>
       <tbody>
         {% for item in comparison_rows %}
@@ -137,8 +139,9 @@
           <td>{{ item.disputes|round(0)|int if item.disputes else '—' }}</td>
           <td>{% if item.external_wc is not none %}{{ '%.2f'|format(item.external_wc) }}%{% else %}—{% endif %}</td>
           <td>{% if item.external_woc is not none %}{{ '%.2f'|format(item.external_woc) }}%{% else %}—{% endif %}</td>
+          <td>{% if item.external_projected_woc is not none %}{{ '%.2f'|format(item.external_projected_woc) }}%{% else %}—{% endif %}</td>
           <td>{% if item.internal is not none %}{{ '%.2f'|format(item.internal) }}%{% else %}—{% endif %}</td>
-          <td>{% if not item.has_data %}<span class="status-neutral">NO DATA</span>{% elif item.external_below or item.woc_below or item.internal_below %}<span class="status-warning">BELOW TARGET</span>{% else %}<span class="status-good">ON TARGET</span>{% endif %}</td>
+          <td>{% if not item.has_data %}<span class="status-neutral">NO DATA</span>{% elif item.external_below or item.woc_below or item.projected_woc_below or item.internal_below %}<span class="status-warning">BELOW TARGET</span>{% else %}<span class="status-good">ON TARGET</span>{% endif %}</td>
         </tr>
         {% endfor %}
       </tbody>
