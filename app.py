@@ -471,11 +471,11 @@ def error_records_review():
             query = """SELECT e.*,p.name AS project_name,r.biller_comment
               FROM error_records e JOIN projects p ON p.id=e.project_id
               LEFT JOIN biller_error_responses r ON r.error_record_id=e.id
-              WHERE (:selected_date = '' OR e.billed_date = CAST(:selected_date AS DATE))
+              WHERE (:selected_date IS NULL OR e.billed_date = CAST(:selected_date AS DATE))
               ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 500"""
-            records = conn.execute(text(query), {"selected_date": selected_date}).mappings().all()
+            records = conn.execute(text(query), {"selected_date": selected_date or None}).mappings().all()
         else:
-            params = {"uid": g.user["id"], "selected_date": selected_date}
+            params = {"uid": g.user["id"], "selected_date": selected_date or None}
             date_rows = conn.execute(text("""SELECT DISTINCT e.billed_date FROM error_records e
               JOIN user_project_assignments a ON a.project_id=e.project_id AND a.user_id=:uid
               WHERE e.billed_date IS NOT NULL ORDER BY e.billed_date DESC"""),
