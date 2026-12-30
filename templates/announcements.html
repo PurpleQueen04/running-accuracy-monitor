@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Additional Instructions · Running Accuracy Monitor{% endblock %}
+{% block content %}
+<section class="page-heading"><div><div class="eyebrow">TEAM COMMUNICATION</div><h1>Additional Instructions</h1><p>Post reminders, policy updates, and process changes for billers.</p></div></section>
+<section class="panel" id="post-form"><div class="panel-heading"><div><h2>Post Announcement</h2><p>Choose the recipients and priority.</p></div></div>
+<form method="post" class="announcement-form">
+<label>Title<input name="title" maxlength="180" required placeholder="e.g. BOL verification reminder"></label>
+<label>Priority<select name="priority"><option value="NORMAL">Normal</option><option value="IMPORTANT">Important</option><option value="URGENT">Urgent</option></select></label>
+<label>Audience<select name="audience" id="audience" onchange="document.getElementById('biller-field').hidden=this.value!=='BILLER'"><option value="PROJECT">Specific Project</option><option value="SITE">Specific Site within Project</option><option value="BILLER">Specific Biller</option>{% if current_account.role=='admin' %}<option value="ALL">All Billers</option>{% endif %}</select></label>
+<label>Expiration Date<input type="date" name="expires_at"><small>Optional. Blank means no expiration.</small></label>
+<label>Project<select name="project_id"><option value="">Select project</option>{% for p in projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></label>
+<label>Site<select name="site"><option value="">All sites in project</option><option value="Leyte">Leyte</option><option value="Manila">Manila</option></select></label>
+<label id="biller-field" hidden>Exact Biller USERNAME<input name="biller_username" placeholder="Match imported USERNAME"></label>
+<label class="wide">Instruction<textarea name="body" required placeholder="Write the complete additional instruction..."></textarea></label>
+<div class="wide"><button class="primary-button" type="submit">Post Announcement</button></div>
+</form></section>
+<section class="panel"><div class="panel-heading"><div><h2>Announcement History</h2><p>Manage active and archived instructions.</p></div></div>
+{% for item in announcements %}<article class="announcement-card"><div class="announcement-meta"><span class="priority-pill {{ item.priority|lower }}">{{ item.priority }}</span><strong>{{ item.title }}</strong>{% if item.is_archived %}<span class="status-neutral">ARCHIVED</span>{% endif %}</div><p class="announcement-body">{{ item.body }}</p><div class="announcement-meta"><span>{{ item.audience }}{% if item.project_name %} · {{ item.project_name }}{% endif %}{% if item.site %} · {{ item.site }}{% endif %}{% if item.biller_username %} · {{ item.biller_username }}{% endif %}</span><span>Posted by {{ item.author_name or 'Former user' }} · {{ item.created_at.strftime('%b %d, %Y') }}</span>{% if item.expires_at %}<span>Expires {{ item.expires_at.strftime('%b %d, %Y') }}</span>{% endif %}</div>{% if not item.is_archived %}<div style="display:flex;gap:8px;margin-top:12px"><a class="secondary-button" href="{{ url_for('edit_announcement',announcement_id=item.id) }}">Edit</a><form method="post" action="{{ url_for('archive_announcement',announcement_id=item.id) }}"><button class="secondary-button" type="submit">Archive</button></form></div>{% endif %}</article>{% else %}<div class="empty-state"><strong>No announcements yet</strong><span>Post your first additional instruction above.</span></div>{% endfor %}
+</section>
+{% endblock %}
