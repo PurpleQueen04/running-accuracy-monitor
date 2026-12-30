@@ -321,6 +321,30 @@ def delete_account(user_id):
 
 
 
+def ensure_error_tables(conn):
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS error_records (
+          id BIGSERIAL PRIMARY KEY, record_key VARCHAR(64) UNIQUE NOT NULL,
+          billed_date DATE, source VARCHAR(120), audit_type VARCHAR(120),
+          biller_name VARCHAR(160), username VARCHAR(120) NOT NULL,
+          id_number VARCHAR(80), auditor VARCHAR(160), pro VARCHAR(120) NOT NULL,
+          zb_field VARCHAR(160), error_details TEXT,
+          project_id BIGINT NOT NULL REFERENCES projects(id), site VARCHAR(20) NOT NULL,
+          verified_error VARCHAR(12) NOT NULL DEFAULT '', qc_explanation TEXT,
+          qc_name VARCHAR(160), imported_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    """))
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS biller_error_responses (
+          id BIGSERIAL PRIMARY KEY, error_record_id BIGINT NOT NULL REFERENCES error_records(id) ON DELETE CASCADE,
+          biller_username VARCHAR(120) NOT NULL, biller_comment TEXT NOT NULL,
+          submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE(error_record_id)
+        )
+    """))
+
+
+
 @app.route("/projects", methods=["GET", "POST"])
 @admin_required
 def projects():
