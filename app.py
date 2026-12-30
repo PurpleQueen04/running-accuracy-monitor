@@ -467,12 +467,16 @@ def error_records_review():
     with engine.begin() as conn:
         ensure_error_tables(conn)
         if g.user["role"] == "admin":
-            date_rows = conn.execute(text("""SELECT DISTINCT billed_date FROM error_records
-              WHERE billed_date IS NOT NULL ORDER BY billed_date DESC""")).scalars().all()
+            # Admin review shows only records with a non-empty submitted biller response.
+            date_rows = conn.execute(text("""SELECT DISTINCT e.billed_date FROM error_records e
+              JOIN biller_error_responses r ON r.error_record_id=e.id
+              WHERE e.billed_date IS NOT NULL AND BTRIM(COALESCE(r.biller_comment,'')) <> ''
+              ORDER BY e.billed_date DESC""")).scalars().all()
             query = """SELECT e.*,p.name AS project_name,r.biller_comment
               FROM error_records e JOIN projects p ON p.id=e.project_id
-              LEFT JOIN biller_error_responses r ON r.error_record_id=e.id
-              WHERE (CAST(:selected_date AS TEXT) = '' OR e.billed_date = CAST(:selected_date AS DATE))
+              JOIN biller_error_responses r ON r.error_record_id=e.id
+              WHERE BTRIM(COALESCE(r.biller_comment,'')) <> ''
+                AND (CAST(:selected_date AS TEXT) = '' OR e.billed_date = CAST(:selected_date AS DATE))
               ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 500"""
             records = conn.execute(text(query), {"selected_date": selected_date or ""}).mappings().all()
         else:
