@@ -22,8 +22,10 @@
     <div class="nav-label">SUPERVISOR WORKSPACE</div>
     <a class="nav-item {% if request.endpoint == 'dashboard' %}active{% endif %}" href="{{ url_for('dashboard') }}">▦ <span>Dashboard</span></a>
     <a class="nav-item {% if request.endpoint in ('running_accuracy','accuracy_trends') %}active{% endif %}" href="{{ url_for('running_accuracy') }}">▤ <span>Viewing Accuracy</span></a>
+    {% if current_account.role in ('admin','qc') %}<a class="nav-item {% if request.endpoint == 'below_target_billers' %}active{% endif %}" href="{{ url_for('below_target_billers') }}">◎ <span>Below Target Billers</span></a>{% endif %}
     <a class="nav-item {% if request.endpoint == 'upload_speed' %}active{% endif %}" href="{{ url_for('upload_speed') }}">⇧ <span>Upload Speed</span></a>
     <a class="nav-item {% if request.endpoint == 'supervisor_daily_accuracy' %}active{% endif %}" href="{{ url_for('supervisor_daily_accuracy') }}">⌁ <span>Daily Accuracy</span></a>
+    <a class="nav-item {% if request.endpoint == 'below_target_billers' %}active{% endif %}" href="{{ url_for('below_target_billers') }}">◎ <span>Below Target Billers</span></a>
     <a class="nav-item {% if request.endpoint in ('announcements','edit_announcement') %}active{% endif %}" href="{{ url_for('announcements') }}">♧ <span>Additional Instructions</span></a>
     <a class="nav-item {% if request.endpoint in ('my_notifications','notification_detail') %}active{% endif %}" href="{{ url_for('my_notifications') }}">✉ <span>Announcement Inbox{% if unread_notifications %} ({{ unread_notifications }}){% endif %}</span></a>
     {% else %}

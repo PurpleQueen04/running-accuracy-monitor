@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Below Target Billers · Running Accuracy Monitor{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div>
+    <div class="eyebrow">BILLER PERFORMANCE MONITORING</div>
+    <h1>Below Target Billers</h1>
+    <p>Identify billers whose accuracy is below the required target for the selected date or month.</p>
+  </div>
+</section>
+
+<section class="panel" style="margin-bottom:18px">
+  <form method="get" class="filter-grid" style="display:flex;gap:12px;align-items:end;flex-wrap:wrap">
+    {% if projects|length > 1 %}
+    <label>PROJECT
+      <select name="project_id" onchange="this.form.submit()">
+        {% for p in projects %}<option value="{{ p.id }}" {% if project_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+      </select>
+    </label>
+    {% elif selected_project %}
+    <div class="assignment-chip"><span>PROJECT</span><strong>{{ selected_project.name }}</strong></div>
+    {% endif %}
+    <label>PERIOD
+      <select name="period_type" onchange="this.form.submit()">
+        <option value="month" {% if period_type == 'month' %}selected{% endif %}>Monthly</option>
+        <option value="date" {% if period_type == 'date' %}selected{% endif %}>Specific Date</option>
+      </select>
+    </label>
+    {% if period_type == 'month' %}
+    <label>SELECT MONTH
+      <input type="month" name="month" value="{{ month }}" onchange="this.form.submit()">
+    </label>
+    {% else %}
+    <label>SELECT DATE
+      <input type="date" name="date" value="{{ selected_date }}" onchange="this.form.submit()">
+    </label>
+    {% endif %}
+    <label>SITE
+      <select name="site" onchange="this.form.submit()">
+        <option value="All Sites" {% if site == 'All Sites' %}selected{% endif %}>All Sites</option>
+        <option value="Leyte" {% if site == 'Leyte' %}selected{% endif %}>Leyte</option>
+        <option value="Manila" {% if site == 'Manila' %}selected{% endif %}>Manila</option>
+      </select>
+    </label>
+  </form>
+</section>
+
+<section class="accuracy-strip" style="margin-bottom:18px">
+  <article><span>BILLERS REVIEWED</span><strong>{{ rows|length }}</strong></article>
+  <article><span>BELOW TARGET</span><strong>{{ below_rows|length }}</strong></article>
+  <article><span>ON TARGET</span><strong>{{ rows|length - below_rows|length }}</strong></article>
+</section>
+
+<section class="panel">
+  <div class="panel-heading">
+    <div><h2>Accuracy Results</h2><p>{% if period_type == 'month' %}Monthly weighted accuracy · {{ month }}{% else %}Daily accuracy · {{ selected_date }}{% endif %}</p></div>
+    {% if below_rows %}<span class="status-warning">ACTION NEEDED</span>{% else %}<span class="status-good">ALL ON TARGET</span>{% endif %}
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>BILLER</th><th>SITE</th><th>INTERNAL<br><small>Target 97%</small></th><th>EXTERNAL WC<br><small>Target 95%</small></th><th>EXTERNAL WOC<br><small>Target 95%</small></th><th>PROJECTED WOC<br><small>Target 95%</small></th><th>STATUS</th></tr></thead>
+      <tbody>
+      {% for row in rows %}
+        <tr>
+          <td><strong>{{ row.biller_name }}</strong></td>
+          <td>{{ row.site or '—' }}</td>
+          {% for key, target in [('internal',97),('external_wc',95),('external_woc',95),('projected_woc',95)] %}
+          <td>{% if row[key] is not none %}<span class="{% if row[key] < target %}text-danger{% else %}text-success{% endif %}">{{ '%.2f'|format(row[key]) }}%</span>{% else %}—{% endif %}</td>
+          {% endfor %}
+          <td>{% if row.below %}<span class="status-warning">Below: {{ row.below_metrics|join(', ') }}</span>{% else %}<span class="status-good">Passed</span>{% endif %}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7"><div class="empty-state"><strong>No biller accuracy records found</strong><span>Try another date, month, project, or site.</span></div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="muted" style="margin-top:12px">Monthly results are weighted by audited volume. Only metrics with available source data are evaluated; blank metrics are not treated as failures.</p>
+</section>
+{% endblock %}

@@ -957,6 +957,105 @@ def my_daily_accuracy():
 
 
 
+
+@app.get("/below-target-billers")
+def below_target_billers():
+    if g.user["role"] not in ("admin", "qc", "supervisor"):
+        abort(403)
+
+    projects = get_accessible_projects(g.user)
+    project_id = request.args.get("project_id", type=int)
+    project_id = resolve_project_selection(projects, project_id)
+    if project_id is None and projects:
+        project_id = int(projects[0]["id"])
+    if project_id is not None and not project_is_accessible(project_id):
+        abort(403)
+
+    period_type = request.args.get("period_type", "month")
+    if period_type not in ("month", "date"):
+        period_type = "month"
+    selected_month = (request.args.get("month") or date.today().strftime("%Y-%m")).strip()
+    try:
+        month_start = date.fromisoformat(selected_month + "-01")
+    except ValueError:
+        month_start = date.today().replace(day=1)
+        selected_month = month_start.strftime("%Y-%m")
+    selected_date = (request.args.get("date") or date.today().isoformat()).strip()
+    try:
+        day_start = date.fromisoformat(selected_date)
+    except ValueError:
+        day_start = date.today()
+        selected_date = day_start.isoformat()
+    site = request.args.get("site") or "All Sites"
+    if site not in ("All Sites", "Leyte", "Manila"):
+        site = "All Sites"
+
+    project = next((p for p in projects if int(p["id"]) == int(project_id)), None) if project_id else None
+    rows = []
+    db_status = "Connected" if engine else "Not configured"
+    if engine and project_id:
+        try:
+            with engine.begin() as conn:
+                ensure_daily_table(conn)
+                date_clause = "work_date = :day_start" if period_type == "date" else "work_date >= :month_start AND work_date < :month_end"
+                site_clause = "" if site == "All Sites" else "AND site = :site"
+                query = f"""
+                    SELECT biller_name, site,
+                      SUM(accuracy_pct * audited) FILTER (WHERE source_type='INTERNAL' AND accuracy_pct IS NOT NULL)
+                        / NULLIF(SUM(audited) FILTER (WHERE source_type='INTERNAL' AND accuracy_pct IS NOT NULL), 0) AS internal,
+                      SUM(accuracy_pct * audited) FILTER (WHERE source_type='EXTERNAL' AND accuracy_pct IS NOT NULL)
+                        / NULLIF(SUM(audited) FILTER (WHERE source_type='EXTERNAL' AND accuracy_pct IS NOT NULL), 0) AS external_wc,
+                      SUM(accuracy_woc_pct * audited) FILTER (WHERE source_type='EXTERNAL' AND accuracy_woc_pct IS NOT NULL)
+                        / NULLIF(SUM(audited) FILTER (WHERE source_type='EXTERNAL' AND accuracy_woc_pct IS NOT NULL), 0) AS external_woc,
+                      SUM(CASE WHEN source_type='EXTERNAL'
+                        AND (source_details ->> 'PER AUDITED PROJECTED ACCURACY - WOC') ~ '^[0-9]+([.][0-9]+)?$'
+                        THEN (source_details ->> 'PER AUDITED PROJECTED ACCURACY - WOC')::NUMERIC * audited ELSE 0 END)
+                        / NULLIF(SUM(audited) FILTER (WHERE source_type='EXTERNAL'
+                        AND (source_details ->> 'PER AUDITED PROJECTED ACCURACY - WOC') ~ '^[0-9]+([.][0-9]+)?$'), 0) AS projected_woc
+                    FROM daily_biller_accuracy
+                    WHERE project_id = :project_id AND {date_clause} {site_clause}
+                    GROUP BY biller_name, site
+                    ORDER BY biller_name, site
+                """
+                params = {"project_id": project_id, "day_start": day_start,
+                          "month_start": month_start,
+                          "month_end": date(month_start.year + (1 if month_start.month == 12 else 0),
+                                            1 if month_start.month == 12 else month_start.month + 1, 1),
+                          "site": site}
+                raw_rows = conn.execute(text(query), params).mappings().all()
+                for source in raw_rows:
+                    item = dict(source)
+                    for key in ("internal", "external_wc", "external_woc", "projected_woc"):
+                        item[key] = float(item[key]) if item[key] is not None else None
+                    item["below_metrics"] = [
+                        label for key, label, target in (
+                            ("internal", "Internal", 97),
+                            ("external_wc", "External WC", 95),
+                            ("external_woc", "External WOC", 95),
+                            ("projected_woc", "Projected WOC", 95),
+                        ) if item[key] is not None and item[key] < target
+                    ]
+                    item["below"] = bool(item["below_metrics"])
+                    rows.append(item)
+        except SQLAlchemyError:
+            db_status = "Connection error"
+
+    below_rows = [row for row in rows if row["below"]]
+    return render_template(
+        "below_target_billers.html",
+        projects=projects,
+        selected_project=project,
+        project_id=project_id,
+        period_type=period_type,
+        month=selected_month,
+        selected_date=selected_date,
+        site=site,
+        rows=rows,
+        below_rows=below_rows,
+        db_status=db_status,
+    )
+
+
 @app.get("/supervisor/daily-accuracy")
 def supervisor_daily_accuracy():
     if g.user["role"] != "supervisor":
