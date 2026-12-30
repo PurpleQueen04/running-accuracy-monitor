@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Project Management · Running Accuracy Monitor{% endblock %}
+{% block content %}
+<section class="page-heading"><div><div class="eyebrow">WORKSPACE SETTINGS</div><h1>Project Management</h1><p>Add projects to make them available throughout Running Accuracy Monitor.</p></div></section>
+{% with messages = get_flashed_messages(with_categories=true) %}{% for category,message in messages %}<div class="notice notice-{{ category }}">{{ message }}</div>{% endfor %}{% endwith %}
+<section class="panel project-management-panel">
+  <div class="panel-heading"><div><h2>Add Project</h2><p>New projects will appear in project filters, upload forms, reports, and QC account assignments.</p></div></div>
+  <form method="post" class="project-add-form">
+    <label for="project-name">PROJECT NAME</label>
+    <div class="project-add-controls"><input id="project-name" name="name" maxlength="100" placeholder="Enter project name (e.g. NEW PROJECT)" required><button class="primary-button" type="submit">Add Project</button></div>
+  </form>
+</section>
+<section class="panel project-management-panel">
+  <div class="panel-heading"><div><h2>Existing Projects</h2><p>{{ projects|length }} project{{ '' if projects|length == 1 else 's' }} registered. Existing projects and imported history are preserved.</p></div></div>
+  <div class="project-list">
+    {% for project in projects %}
+    <div class="project-list-row"><div class="project-list-icon">▦</div><div class="project-list-name"><strong>{{ project.name }}</strong><span>Project ID: {{ project.id }}</span></div><span class="{{ 'status-good' if project.is_active else 'status-neutral' }}">{{ 'ACTIVE' if project.is_active else 'INACTIVE' }}</span></div>
+    {% else %}<div class="empty-state">No projects found.</div>{% endfor %}
+  </div>
+</section>
+{% endblock %}
