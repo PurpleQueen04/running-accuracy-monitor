@@ -30,7 +30,7 @@
     <table class="error-review-table">
       <thead><tr>
         <th>Project / Site</th><th>Billed Date</th><th>PRO</th><th>Username</th>
-        <th>Error Details</th><th>Biller Comment</th><th>QC Explanation</th><th>Verified</th><th>QC Update</th>
+        <th>Error Details</th><th>Biller Comment</th><th>QC Explanation</th><th>Verified</th><th>QC Response</th>
       </tr></thead>
       <tbody>
       {% for r in records %}
@@ -44,15 +44,15 @@
           <td class="error-explanation-cell">{{ r.qc_explanation or "—" }}</td>
           <td><span class="error-verified-pill {% if r.verified_error == 'Y' %}is-yes{% elif r.verified_error == 'N' %}is-no{% else %}is-pending{% endif %}">{{ r.verified_error or "PENDING" }}</span></td>
           <td class="error-qc-cell">
-            <form method="post" action="{{ url_for('update_error_qc',record_id=r.id) }}">
-              <select name="verified_error" aria-label="Verified error">
-                <option value="PENDING" {% if r.verified_error in ("","PENDING") %}selected{% endif %}>PENDING</option>
-                <option value="Y" {% if r.verified_error=="Y" %}selected{% endif %}>Y</option>
-                <option value="N" {% if r.verified_error=="N" %}selected{% endif %}>N</option>
-              </select>
-              <textarea name="qc_explanation" rows="2" placeholder="Enter QC explanation">{{ r.qc_explanation or "" }}</textarea>
-              <button class="primary-button" type="submit">Save Review</button>
-            </form>
+            <button
+              class="primary-button qc-response-button"
+              type="button"
+              data-record-id="{{ r.id }}"
+              data-verified="{{ r.verified_error or 'PENDING' }}"
+              data-explanation="{{ r.qc_explanation or '' }}"
+              onclick="openQcResponse(this)">
+              {% if r.qc_explanation or r.verified_error in ('Y','N') %}View / Edit QC Response{% else %}Add QC Response{% endif %}
+            </button>
           </td>
         </tr>
       {% else %}
@@ -62,4 +62,70 @@
     </table>
   </div>
 </section>
+
+<dialog id="qc-response-dialog" class="qc-response-dialog">
+  <form method="post" id="qc-response-form">
+    <div class="qc-response-dialog-header">
+      <div>
+        <div class="eyebrow">QC RESPONSE</div>
+        <h2>Update QC Review</h2>
+        <p>Set the verification result and enter your QC explanation.</p>
+      </div>
+      <button type="button" class="qc-response-close" aria-label="Close" onclick="closeQcResponse()">×</button>
+    </div>
+    <input type="hidden" name="record_id" id="qc-response-record-id">
+    <label for="qc-response-verified">Verified Error</label>
+    <select id="qc-response-verified" name="verified_error">
+      <option value="PENDING">PENDING</option>
+      <option value="Y">Y</option>
+      <option value="N">N</option>
+    </select>
+    <label for="qc-response-explanation">QC Explanation</label>
+    <textarea id="qc-response-explanation" name="qc_explanation" rows="6" placeholder="Enter QC explanation"></textarea>
+    <div class="qc-response-dialog-actions">
+      <button type="button" class="secondary-button" onclick="closeQcResponse()">Cancel</button>
+      <button type="submit" class="primary-button">Save QC Response</button>
+    </div>
+  </form>
+</dialog>
+
+<style>
+  .qc-response-button { white-space: nowrap; min-width: 154px; }
+  .qc-response-dialog {
+    width: min(560px, calc(100vw - 32px));
+    max-width: 560px;
+    border: 1px solid var(--border-color, #dfe5eb);
+    border-radius: 16px;
+    padding: 24px;
+    color: var(--text-primary, #243447);
+    box-shadow: 0 24px 70px rgba(15, 23, 42, .24);
+  }
+  .qc-response-dialog::backdrop { background: rgba(15, 23, 42, .48); }
+  .qc-response-dialog form { display: grid; gap: 14px; }
+  .qc-response-dialog-header { display:flex; justify-content:space-between; gap:16px; align-items:flex-start; }
+  .qc-response-dialog-header h2 { margin:4px 0; font-size:21px; }
+  .qc-response-dialog-header p { margin:0; color:#718096; font-size:13px; }
+  .qc-response-dialog label { font-weight:600; font-size:13px; }
+  .qc-response-dialog textarea { width:100%; min-height:140px; resize:vertical; box-sizing:border-box; }
+  .qc-response-dialog select { width:100%; }
+  .qc-response-dialog-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:4px; }
+  .qc-response-close { border:0; background:transparent; font-size:26px; line-height:1; cursor:pointer; color:#718096; }
+  @media (max-width: 640px) {
+    .qc-response-dialog { padding:18px; }
+    .qc-response-dialog-actions { flex-wrap:wrap; }
+  }
+</style>
+<script>
+  function openQcResponse(button) {
+    const dialog = document.getElementById("qc-response-dialog");
+    document.getElementById("qc-response-record-id").value = button.dataset.recordId;
+    document.getElementById("qc-response-verified").value = button.dataset.verified || "PENDING";
+    document.getElementById("qc-response-explanation").value = button.dataset.explanation || "";
+    dialog.showModal();
+    document.getElementById("qc-response-explanation").focus();
+  }
+  function closeQcResponse() {
+    document.getElementById("qc-response-dialog").close();
+  }
+</script>
 {% endblock %}
