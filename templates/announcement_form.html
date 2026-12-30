@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Edit Announcement · Running Accuracy Monitor{% endblock %}
+{% block content %}
+<section class="page-heading"><div><div class="eyebrow">TEAM COMMUNICATION</div><h1>Edit Announcement</h1><p>Update the instruction or its recipient scope.</p></div><a class="secondary-button" href="{{ url_for('announcements') }}">Back</a></section>
+<section class="panel"><form method="post" class="announcement-form">
+<label>Title<input name="title" maxlength="180" required value="{{ item.title }}"></label>
+<label>Priority<select name="priority">{% for v in ['NORMAL','IMPORTANT','URGENT'] %}<option value="{{ v }}" {% if item.priority==v %}selected{% endif %}>{{ v|title }}</option>{% endfor %}</select></label>
+<label>Audience<select name="audience">{% if current_account.role=='admin' %}<option value="ALL" {% if item.audience=='ALL' %}selected{% endif %}>All Billers</option>{% endif %}{% for v in ['PROJECT','SITE','BILLER'] %}<option value="{{ v }}" {% if item.audience==v %}selected{% endif %}>{{ v|title }}</option>{% endfor %}</select></label>
+<label>Expiration Date<input type="date" name="expires_at" value="{{ item.expires_at.isoformat() if item.expires_at else '' }}"></label>
+<label>Project<select name="project_id"><option value="">Select project</option>{% for p in projects %}<option value="{{ p.id }}" {% if item.project_id==p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>
+<label>Site<select name="site"><option value="">All sites</option><option value="Leyte" {% if item.site=='Leyte' %}selected{% endif %}>Leyte</option><option value="Manila" {% if item.site=='Manila' %}selected{% endif %}>Manila</option></select></label>
+<label>Exact Biller USERNAME<input name="biller_username" value="{{ item.biller_username or '' }}"></label>
+<label class="wide">Instruction<textarea name="body" required>{{ item.body }}</textarea></label>
+<div class="wide"><button class="primary-button" type="submit">Save Changes</button></div></form></section>
+{% endblock %}
