@@ -56,21 +56,22 @@
       <span class="subtle-tag">MONTHLY TREND</span>
     </div>
     {% if trend_series %}
-    <div class="trend-chart-wrap">
-      <svg class="trend-chart" viewBox="0 0 760 190" role="img" aria-label="Monthly accuracy trend chart">
-        {% for tick in [100,90,80,70,60,50] %}
-          <line x1="36" x2="718" y1="{{ 150 - tick * 1.35 }}" y2="{{ 150 - tick * 1.35 }}" stroke="#e9edf5" stroke-width="1"/>
-          <text x="27" y="{{ 154 - tick * 1.35 }}" text-anchor="end" class="chart-axis-label">{{ tick }}%</text>
+    <div class="trend-chart-wrap" style="padding:8px 14px 0 8px;overflow-x:auto">
+      <svg class="trend-chart" viewBox="0 0 760 290" role="img" aria-label="Monthly accuracy trend chart" style="display:block;width:100%;min-width:620px;height:auto;overflow:visible">
+        {% for tick in [80,85,90,95,100] %}
+          <line x1="48" x2="730" y1="{{ 210 - (tick - 80) * 8 }}" y2="{{ 210 - (tick - 80) * 8 }}" stroke="#dfe5ec" stroke-width="1"/>
+          <text x="39" y="{{ 214 - (tick - 80) * 8 }}" text-anchor="end" class="chart-axis-label" font-size="11">{{ tick }}.00</text>
         {% endfor %}
         {% for month in month_labels %}
-          <text x="{{ 36 + loop.index0 * 62 }}" y="178" text-anchor="middle" class="chart-axis-label">{{ month }}</text>
+          <text x="{{ 58 + loop.index0 * 59 }}" y="246" text-anchor="end" class="chart-axis-label" font-size="10" transform="rotate(-42 {{ 58 + loop.index0 * 59 }} 246)">{{ month }}</text>
         {% endfor %}
         {% for series in trend_series %}
-          <polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
           {% for marker in series.markers %}
-            <circle cx="{{ marker.x }}" cy="{{ marker.y }}" r="5" fill="{{ series.color }}" stroke="#ffffff" stroke-width="2" style="cursor:pointer">
+            <circle cx="{{ marker.x }}" cy="{{ marker.y }}" r="4.5" fill="{{ series.color }}" stroke="#ffffff" stroke-width="1.8" style="cursor:pointer">
               <title>{{ series.label }} · {{ marker.title }}</title>
             </circle>
+            <text x="{{ marker.x }}" y="{{ marker.y|float - (loop.index0 % 2 * 12) - 9 }}" text-anchor="middle" fill="{{ series.color }}" font-size="10" font-weight="600" pointer-events="none">{{ marker.value }}%</text>
           {% endfor %}
         {% endfor %}
       </svg>
