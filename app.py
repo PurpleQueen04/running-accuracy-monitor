@@ -1526,30 +1526,76 @@ def read_ods_stream(raw):
     return headers, iterator
 
 
-def read_workbook_rows(file_storage):
+def read_workbook_rows(file_storage, source_type=None, selected_project=None):
     filename = (file_storage.filename or "").lower()
     raw = file_storage.read()
+    tables = []
     if filename.endswith(".xlsx"):
         from openpyxl import load_workbook
         wb = load_workbook(BytesIO(raw), read_only=True, data_only=True)
         if not wb.worksheets:
             raise ValueError("Workbook has no worksheets")
-        ws = wb.active
-        iterator = ws.iter_rows(values_only=True)
-        headers = next(iterator, None)
-        rows = list(iterator)
+        for ws in wb.worksheets:
+            tables.append((ws.title, list(ws.iter_rows(values_only=True))))
         wb.close()
     elif filename.endswith(".ods"):
         headers, rows = read_ods_stream(raw)
+        tables.append(("first worksheet", [headers, *list(rows)]))
     else:
         raise ValueError("Only .xlsx and .ods files are supported.")
+
+    project_wide_act = (
+        str(source_type or "").upper() == "EXTERNAL"
+        and normalized_header(selected_project) == "act"
+    )
+
+    def header_score(row):
+        found = {normalized_header(value) for value in row if value is not None}
+        required = {"date", "billsprocessed", "audited", "error", "site"}
+        if str(source_type or "").upper() == "INTERNAL":
+            required.add("accuracy")
+            biller_present = "user" in found or "name" in found
+            return len(required.intersection(found)) + int(biller_present), len(required) + 1
+        if project_wide_act:
+            required.update({"perauditedaccuracy", "perauditedaccuracywoc"})
+            return len(required.intersection(found)), len(required)
+        required.update({"perauditedaccuracy", "perauditedaccuracywoc"})
+        biller_present = "user" in found or "name" in found
+        return len(required.intersection(found)) + int(biller_present), len(required) + 1
+
+    # Workbooks may have a cover/instructions sheet or title rows above the
+    # actual column headings. Locate the worksheet and row containing the
+    # expected import headers instead of assuming the active sheet's first row.
+    best = None
+    for sheet_name, table_rows in tables:
+        for row_index, candidate in enumerate(table_rows[:30]):
+            score, maximum = header_score(candidate or [])
+            if best is None or score > best["score"]:
+                best = {
+                    "score": score,
+                    "maximum": maximum,
+                    "sheet": sheet_name,
+                    "rows": table_rows,
+                    "header_index": row_index,
+                }
+            if score == maximum:
+                break
+
+    if best and best["score"] >= min(4, best["maximum"]):
+        header_index = best["header_index"]
+        headers = best["rows"][header_index]
+        rows = best["rows"][header_index + 1:]
+    else:
+        # Preserve the existing validation message when no recognizable
+        # header row is present.
+        headers, rows = tables[0][1][0], tables[0][1][1:]
+
     if not headers:
-        raise ValueError("The first row must contain column headers")
+        raise ValueError("The workbook does not contain a recognizable header row. Check the selected worksheet.")
     return list(headers), rows
 
-
 def parse_daily_workbook(file_storage, source_type, selected_project):
-    headers, data_rows = read_workbook_rows(file_storage)
+    headers, data_rows = read_workbook_rows(file_storage, source_type, selected_project)
     positions = {}
     for i, heading in enumerate(headers):
         key = normalized_header(heading)
