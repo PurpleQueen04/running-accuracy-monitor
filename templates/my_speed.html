@@ -20,14 +20,14 @@
   <div class="panel-heading"><div><h2>Daily Speed Records</h2><p>Only your own records are shown. Weekly targets follow Monday–Sunday.</p></div></div>
   <div class="table-wrap">
     <table class="data-table">
-      <thead><tr><th>DATE</th><th>WEEK START</th><th>BILLS PROCESSED</th><th>MANHOURS</th><th>OT HRS</th><th>TOTAL HOURS</th><th>SPEED</th><th>WEEKLY TARGET</th><th>STATUS</th></tr></thead>
+      <thead><tr><th>WEEK</th><th>DATE</th><th>WEEK START</th><th>BILLS PROCESSED</th><th>MANHOURS</th><th>OT HRS</th><th>TOTAL HOURS</th><th>SPEED</th><th>WEEKLY TARGET</th><th>STATUS</th></tr></thead>
       <tbody>{% for row in rows %}
-        <tr><td>{{ row.work_date }}</td><td>{{ row.week_start }}</td><td>{{ '%.2f'|format(row.bills_processed) }}</td>
+        <tr><td>{{ row.week_label }}</td><td>{{ row.work_date }}</td><td>{{ row.week_start }}</td><td>{{ '%.2f'|format(row.bills_processed) }}</td>
         <td>{{ '%.2f'|format(row.manhours) }}</td><td>{{ '%.2f'|format(row.ot_hours) }}</td>
         <td>{{ '%.2f'|format(row.manhours + row.ot_hours) }}</td>
         <td><strong>{{ '%.2f'|format(row.speed) }}</strong></td><td>{{ '%.2f'|format(row.target_speed) }}</td>
         <td>{% if row.speed >= row.target_speed %}<span class="status-good">On Target</span>{% else %}<span class="status-warning">Below Target</span>{% endif %}</td></tr>
-      {% else %}<tr><td colspan="9"><div class="empty-state"><strong>No Speed records for this month</strong><span>Your Supervisor's uploaded records will appear here.</span></div></td></tr>{% endfor %}</tbody>
+      {% else %}<tr><td colspan="10"><div class="empty-state"><strong>No Speed records for this month</strong><span>Your Supervisor's uploaded records will appear here.</span></div></td></tr>{% endfor %}</tbody>
     </table>
   </div>
 </section>
