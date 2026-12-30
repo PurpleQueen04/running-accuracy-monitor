@@ -44,7 +44,7 @@ def ensure_auth_tables(conn):
         )
     """))
     conn.execute(text("""
-        DO $
+        DO $migration$
         BEGIN
             IF EXISTS (
                 SELECT 1 FROM pg_constraint
@@ -57,7 +57,7 @@ def ensure_auth_tables(conn):
                 ALTER TABLE app_users ADD CONSTRAINT app_users_role_check
                 CHECK (role IN ('admin','qc','biller'));
             END IF;
-        END $;
+        END $migration$;
     """))
     conn.execute(text("ALTER TABLE app_users ADD COLUMN IF NOT EXISTS biller_username VARCHAR(120)"))
     conn.execute(text("ALTER TABLE app_users ADD COLUMN IF NOT EXISTS assigned_site VARCHAR(20)"))
