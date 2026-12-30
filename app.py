@@ -425,8 +425,8 @@ def error_records_upload():
                     continue
                 billed = cell(row,"billed_date")
                 if isinstance(billed, datetime): billed = billed.date()
-                elif isinstance(billed, str) and billed.strip(): billed = date.fromisoformat(parse_work_date(billed))
-                elif not isinstance(billed, date): billed = None
+                elif billed is not None and str(billed).strip(): billed = date.fromisoformat(parse_work_date(billed))
+                else: billed = None
                 def clean(v): return str(v).strip() if v is not None else None
                 rows.append({"username":username,"pro":pro,"billed_date":billed,"source":clean(cell(row,"source")),"audit_type":clean(cell(row,"audit_type")),"biller_name":clean(cell(row,"biller_name")),"id_number":clean(cell(row,"id_number")),"auditor":clean(cell(row,"auditor")),"zb_field":clean(cell(row,"zb_field")),"error_details":clean(cell(row,"error_details")),"project":clean(cell(row,"project")),"site":clean(cell(row,"site"))})
             if not rows: raise ValueError("No valid rows found. Each record needs USERNAME and PRO.")
