@@ -761,6 +761,33 @@ def get_monthly_rows(project_id, year, site=None):
                    WHERE d.source_type = 'EXTERNAL'
                      AND EXTRACT(MONTH FROM d.work_date) = k.report_month
                ) AS external_accuracy_woc,
+               (
+                   SELECT SUM(p.projected_value * p.audited) /
+                          NULLIF(SUM(p.audited) FILTER (WHERE p.projected_value IS NOT NULL), 0)
+                   FROM (
+                       SELECT d.audited,
+                              CASE WHEN (d.source_details ->> 'PER AUDITED PROJECTED ACCURACY - WOC') ~ '^[0-9]+([.][0-9]+)?$'
+                                   THEN (d.source_details ->> 'PER AUDITED PROJECTED ACCURACY - WOC')::NUMERIC
+                                   ELSE NULL END AS projected_value
+                       FROM daily_biller_accuracy d
+                       WHERE d.project_id = :project_id
+                         AND (CAST(:site AS VARCHAR) IS NULL OR d.site = CAST(:site AS VARCHAR))
+                         AND d.source_type = 'EXTERNAL'
+                         AND EXTRACT(YEAR FROM d.work_date) = :year
+                         AND EXTRACT(MONTH FROM d.work_date) = k.report_month
+                       UNION ALL
+                       SELECT d.audited,
+                              CASE WHEN (d.source_details ->> 'PER AUDITED PROJECTED ACCURACY - WOC') ~ '^[0-9]+([.][0-9]+)?$'
+                                   THEN (d.source_details ->> 'PER AUDITED PROJECTED ACCURACY - WOC')::NUMERIC
+                                   ELSE NULL END AS projected_value
+                       FROM daily_project_accuracy d
+                       WHERE d.project_id = :project_id
+                         AND (CAST(:site AS VARCHAR) IS NULL OR d.site = CAST(:site AS VARCHAR))
+                         AND d.source_type = 'EXTERNAL'
+                         AND EXTRACT(YEAR FROM d.work_date) = :year
+                         AND EXTRACT(MONTH FROM d.work_date) = k.report_month
+                   ) p
+               ) AS external_projected_woc,
                COALESCE((
                    SELECT CASE WHEN SUM(d.accuracy_weight) = 0 THEN NULL
                                ELSE SUM(d.accuracy_weighted_sum) / SUM(d.accuracy_weight) END
@@ -941,6 +968,12 @@ def dashboard():
                             NULLIF(SUM(audited) FILTER (WHERE source_type='EXTERNAL' AND accuracy_pct IS NOT NULL),0) AS external_accuracy_wc,
                           SUM(accuracy_woc_pct * audited) FILTER (WHERE source_type='EXTERNAL') /
                             NULLIF(SUM(audited) FILTER (WHERE source_type='EXTERNAL' AND accuracy_woc_pct IS NOT NULL),0) AS external_accuracy_woc,
+                          SUM(CASE WHEN source_type='EXTERNAL' AND
+                            (source_details ->> 'PER AUDITED PROJECTED ACCURACY - WOC') ~ '^[0-9]+([.][0-9]+)?$'
+                            THEN (source_details ->> 'PER AUDITED PROJECTED ACCURACY - WOC')::NUMERIC * audited ELSE 0 END) /
+                            NULLIF(SUM(audited) FILTER (WHERE source_type='EXTERNAL' AND
+                            (source_details ->> 'PER AUDITED PROJECTED ACCURACY - WOC') ~ '^[0-9]+([.][0-9]+)?$'),0)
+                            AS external_projected_woc,
                           COALESCE(SUM((
                             SELECT SUM(CASE
                               WHEN jsonb_typeof(kv.value)='number' THEN (kv.value #>> '{}')::NUMERIC
@@ -969,7 +1002,11 @@ def dashboard():
                         project_external = conn.execute(text("""
                             SELECT EXTRACT(MONTH FROM work_date)::INTEGER AS report_month,
                               SUM(accuracy_pct * audited) / NULLIF(SUM(audited) FILTER (WHERE accuracy_pct IS NOT NULL),0) AS external_accuracy_wc,
-                              SUM(accuracy_woc_pct * audited) / NULLIF(SUM(audited) FILTER (WHERE accuracy_woc_pct IS NOT NULL),0) AS external_accuracy_woc
+                              SUM(accuracy_woc_pct * audited) / NULLIF(SUM(audited) FILTER (WHERE accuracy_woc_pct IS NOT NULL),0) AS external_accuracy_woc,
+                              SUM(CASE WHEN (source_details ->> 'PER AUDITED PROJECTED ACCURACY - WOC') ~ '^[0-9]+([.][0-9]+)?$'
+                                THEN (source_details ->> 'PER AUDITED PROJECTED ACCURACY - WOC')::NUMERIC * audited ELSE 0 END) /
+                                NULLIF(SUM(audited) FILTER (WHERE (source_details ->> 'PER AUDITED PROJECTED ACCURACY - WOC') ~ '^[0-9]+([.][0-9]+)?$'),0)
+                                AS external_projected_woc
                             FROM daily_project_accuracy
                             WHERE project_id=:project_id AND site=:site AND source_type='EXTERNAL'
                               AND EXTRACT(YEAR FROM work_date)=:year
@@ -981,6 +1018,8 @@ def dashboard():
                                 target["external_accuracy_wc"] = project_row["external_accuracy_wc"]
                             if target.get("external_accuracy_woc") is None:
                                 target["external_accuracy_woc"] = project_row["external_accuracy_woc"]
+                            if target.get("external_projected_woc") is None:
+                                target["external_projected_woc"] = project_row["external_projected_woc"]
                     monthly = []
                     for month in range(1, 13):
                         r = by_month.get(month, {})
@@ -996,6 +1035,7 @@ def dashboard():
                             "internal": float(r["internal_accuracy"]) if r.get("internal_accuracy") is not None else None,
                             "external_wc": float(r["external_accuracy_wc"]) if r.get("external_accuracy_wc") is not None else None,
                             "external_woc": float(r["external_accuracy_woc"]) if r.get("external_accuracy_woc") is not None else None,
+                            "external_projected_woc": float(r["external_projected_woc"]) if r.get("external_projected_woc") is not None else None,
                         })
                     def total(key):
                         return sum(r[key] or 0 for r in monthly)
@@ -1066,6 +1106,7 @@ def dashboard():
     def make_summary(project, month_rows, selected_site):
         external_wc = latest_value(month_rows, "external_accuracy_wc")
         external_woc = latest_value(month_rows, "external_accuracy_woc")
+        external_projected_woc = latest_value(month_rows, "external_projected_woc")
         internal = latest_value(month_rows, "internal_accuracy")
         external_target = 95.0  # SAIA External WC and WOC target
         internal_target = 97.0
@@ -1079,11 +1120,13 @@ def dashboard():
             "disputes": sum(number(r["disputes"]) for r in month_rows),
             "external_wc": external_wc,
             "external_woc": external_woc,
+            "external_projected_woc": external_projected_woc,
             "internal": internal,
             "external_target": external_target,
             "internal_target": internal_target,
             "external_below": external_wc is not None and external_wc < external_target,
             "woc_below": external_woc is not None and external_woc < external_target,
+            "projected_woc_below": external_projected_woc is not None and external_projected_woc < external_target,
             "internal_below": internal is not None and internal < internal_target,
             "has_data": bool(month_rows),
         }
@@ -1142,6 +1185,7 @@ def dashboard():
                 definitions = [
                     ("External Accuracy - WC", "external_accuracy_wc", palette[0]),
                     ("External Accuracy - WOC", "external_accuracy_woc", palette[1]),
+                    ("External Accuracy - Projected WOC", "external_projected_woc", palette[3]),
                     ("Internal Accuracy", "internal_accuracy", palette[2]),
                 ]
                 for label, key, color in definitions:
@@ -1156,6 +1200,7 @@ def dashboard():
                             ("Internal Accuracy", month_row.get("internal_accuracy")),
                             ("External Accuracy - WC", month_row.get("external_accuracy_wc")),
                             ("External Accuracy - WOC", month_row.get("external_accuracy_woc")),
+                            ("External Accuracy - Projected WOC", month_row.get("external_projected_woc")),
                         ]
                         tooltip = [f"{month_labels[month_num-1]}"]
                         tooltip.extend(f"{name}: {float(v):.2f}%" if v is not None else f"{name}: No data"
@@ -1178,6 +1223,7 @@ def dashboard():
                             ("Internal Accuracy", month_row.get("internal_accuracy")),
                             ("External Accuracy - WC", month_row.get("external_accuracy_wc")),
                             ("External Accuracy - WOC", month_row.get("external_accuracy_woc")),
+                            ("External Accuracy - Projected WOC", month_row.get("external_projected_woc")),
                         ]
                         tooltip = [f"{month_labels[month_num-1]}"]
                         tooltip.extend(f"{name}: {float(v):.2f}%" if v is not None else f"{name}: No data"
@@ -1195,6 +1241,7 @@ def dashboard():
                 for metric, value, target in (
                     ("External Accuracy - WC", summary["external_wc"], summary["external_target"]),
                     ("External Accuracy - WOC", summary["external_woc"], summary["external_target"]),
+                    ("External Accuracy - Projected WOC", summary["external_projected_woc"], summary["external_target"]),
                     ("Internal Accuracy", summary["internal"], summary["internal_target"]),
                 ):
                     if value is not None and value < target:
