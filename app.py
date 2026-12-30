@@ -411,7 +411,7 @@ def error_records_upload():
                 raise ValueError("ERROR workbook must contain USERNAME and PRO/PRO NUMBER columns.")
             headers, data_rows = selected
             positions = {h:i for i,h in enumerate(headers) if h}
-            aliases = {"username":("USERNAME","USER"),"pro":("PRO","PRONUMBER"),"billed_date":("BILLEDDATE","DATE"),"source":("SOURCE","ORIGIN"),"audit_type":("AUDITTYPE","TYPE"),"biller_name":("BILLERNAME","BILLER","NAME"),"id_number":("IDNUMBER","ID","EMPLOYEEID"),"auditor":("AUDITOR","AUDITBY"),"zb_field":("ZBFIELD","FIELD"),"error_details":("ERRORDETAILS","ERROR","DETAILS")}
+            aliases = {"username":("USERNAME","USER"),"pro":("PRO","PRONUMBER"),"billed_date":("BILLEDDATE","DATE"),"source":("SOURCE","ORIGIN"),"audit_type":("AUDITTYPE","TYPE"),"biller_name":("BILLERNAME","BILLER","NAME"),"id_number":("IDNUMBER","ID","EMPLOYEEID"),"auditor":("AUDITOR","AUDITBY"),"zb_field":("ZBFIELD","FIELD"),"error_details":("ERRORDETAILS","ERROR","DETAILS"),"project":("PROJECT","PROJECTNAME"),"site":("SITE","LOCATION")}
             indices = {k:next((positions[a] for a in names if a in positions),None) for k,names in aliases.items()}
             def cell(row, key):
                 i = indices[key]
@@ -428,18 +428,26 @@ def error_records_upload():
                 elif isinstance(billed, str) and billed.strip(): billed = date.fromisoformat(parse_work_date(billed))
                 elif not isinstance(billed, date): billed = None
                 def clean(v): return str(v).strip() if v is not None else None
-                rows.append({"username":username,"pro":pro,"billed_date":billed,"source":clean(cell(row,"source")),"audit_type":clean(cell(row,"audit_type")),"biller_name":clean(cell(row,"biller_name")),"id_number":clean(cell(row,"id_number")),"auditor":clean(cell(row,"auditor")),"zb_field":clean(cell(row,"zb_field")),"error_details":clean(cell(row,"error_details"))})
+                rows.append({"username":username,"pro":pro,"billed_date":billed,"source":clean(cell(row,"source")),"audit_type":clean(cell(row,"audit_type")),"biller_name":clean(cell(row,"biller_name")),"id_number":clean(cell(row,"id_number")),"auditor":clean(cell(row,"auditor")),"zb_field":clean(cell(row,"zb_field")),"error_details":clean(cell(row,"error_details")),"project":clean(cell(row,"project")),"site":clean(cell(row,"site"))})
             if not rows: raise ValueError("No valid rows found. Each record needs USERNAME and PRO.")
             if len(rows) > 10000: raise ValueError("Maximum 10,000 ERROR rows per upload.")
             with engine.begin() as conn:
                 ensure_error_tables(conn)
+                project_lookup={str(p["name"]).strip().casefold():int(p["id"]) for p in projects}
                 for row in rows:
+                    row_project_id=project_lookup.get((row.get("project") or "").strip().casefold(),project_id)
+                    if row.get("project") and row["project"].strip().casefold() not in project_lookup:
+                        raise ValueError("Workbook contains an unknown PROJECT: "+row["project"])
+                    row_site=(row.get("site") or site).strip()
+                    if row_site.casefold() not in ("leyte","manila"):
+                        raise ValueError("Workbook SITE must be Leyte or Manila.")
+                    row_site="Leyte" if row_site.casefold()=="leyte" else "Manila"
                     key_data = [str(row.get(k) or "") for k in ("billed_date","source","audit_type","biller_name","username","id_number","auditor","pro","zb_field","error_details")]
-                    record_key = __import__("hashlib").sha256("\x1f".join(key_data + [str(project_id),site]).encode()).hexdigest()
+                    record_key = __import__("hashlib").sha256("\x1f".join(key_data + [str(row_project_id),row_site]).encode()).hexdigest()
                     conn.execute(text("""INSERT INTO error_records(record_key,billed_date,source,audit_type,biller_name,username,id_number,auditor,pro,zb_field,error_details,project_id,site)
                       VALUES(:key,:billed,:source,:audit,:biller,:username,:id,:auditor,:pro,:field,:details,:project,:site)
                       ON CONFLICT(record_key) DO UPDATE SET billed_date=EXCLUDED.billed_date,source=EXCLUDED.source,audit_type=EXCLUDED.audit_type,biller_name=EXCLUDED.biller_name,id_number=EXCLUDED.id_number,auditor=EXCLUDED.auditor,zb_field=EXCLUDED.zb_field,error_details=EXCLUDED.error_details,updated_at=NOW()"""),
-                      {"key":record_key,"billed":row["billed_date"],"source":row["source"],"audit":row["audit_type"],"biller":row["biller_name"],"username":row["username"],"id":row["id_number"],"auditor":row["auditor"],"pro":row["pro"],"field":row["zb_field"],"details":row["error_details"],"project":project_id,"site":site})
+                      {"key":record_key,"billed":row["billed_date"],"source":row["source"],"audit":row["audit_type"],"biller":row["biller_name"],"username":row["username"],"id":row["id_number"],"auditor":row["auditor"],"pro":row["pro"],"field":row["zb_field"],"details":row["error_details"],"project":row_project_id,"site":row_site})
             flash(f"Imported or updated {len(rows)} new-system ERROR records. Existing comments and QC fields were preserved.","success")
         except Exception as exc:
             flash(f"Import failed: {exc}","error")
