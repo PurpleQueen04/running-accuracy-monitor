@@ -272,19 +272,20 @@ def download_speed_template():
     wb = Workbook()
     ws = wb.active
     ws.title = "Speed Upload"
-    headers = ["DATE", "USER", "BILLS PROCESSED", "MANHOURS", "OT HRS", "TARGET SPEED"]
+    headers = ["WEEK", "DATE", "USER", "BILLS PROCESSED", "MANHOURS", "OT HRS", "TARGET SPEED"]
     ws.append(headers)
     ws.freeze_panes = "A2"
-    ws.auto_filter.ref = "A1:F1"
+    ws.auto_filter.ref = "A1:G1"
     for cell in ws[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="243B63")
         cell.alignment = Alignment(horizontal="center")
-    widths = [16, 24, 20, 16, 14, 16]
+    widths = [14, 16, 24, 20, 16, 14, 16]
     for idx, width in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(idx)].width = width
     notes = wb.create_sheet("Instructions")
     notes.append(["SPEED UPLOAD INSTRUCTIONS"])
+    notes.append(["WEEK", "Week label such as Week 1 or Week 2. The system groups dates into Monday–Sunday weeks."])
     notes.append(["DATE", "Work date for the biller record."])
     notes.append(["USER", "Must exactly match the biller's USERNAME in Account Management."])
     notes.append(["BILLS PROCESSED", "Number of bills processed for the date."])
