@@ -60,7 +60,7 @@
     {% if trend_series %}
     <div class="trend-chart-wrap" style="padding:8px 14px 0 8px;overflow-x:auto">
       {% set bar_width = [18, 42 / (trend_series|length)]|min %}
-      <svg class="trend-chart" viewBox="0 0 760 300" role="img" aria-label="Monthly grouped column chart comparing accuracy metrics. Hover over a bar to see its exact percentage." style="display:block;width:100%;min-width:620px;height:auto;overflow:visible">
+      <svg class="trend-chart" viewBox="0 0 760 300" role="img" aria-label="Monthly grouped column chart with percentage labels displayed above each accuracy bar." style="display:block;width:100%;min-width:620px;height:auto;overflow:visible">
         {% for tick in [50,60,70,80,90,100] %}
           {% set y = 245 - (tick - 50) * 3.94 %}
           <line x1="48" x2="730" y1="{{ y }}" y2="{{ y }}" stroke="#dfe5ec" stroke-width="1"/>
@@ -79,6 +79,7 @@
             <rect x="{{ marker.x|float + offset - bar_width / 2 }}" y="{{ bar_y }}" width="{{ bar_width - 1 }}" height="{{ 245 - bar_y }}" rx="2" fill="{{ series.color }}" opacity="0.92">
               <title>{{ series.label }} · {{ marker.title }}</title>
             </rect>
+            <text x="{{ marker.x|float + offset }}" y="{{ [55, bar_y - 5]|max }}" text-anchor="middle" fill="{{ series.color }}" font-size="8.5" font-weight="700" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round" paint-order="stroke" pointer-events="none">{{ marker.value }}%</text>
           {% endfor %}
         {% endfor %}
         <line x1="48" x2="730" y1="245" y2="245" stroke="#9aa6b2" stroke-width="1"/>
