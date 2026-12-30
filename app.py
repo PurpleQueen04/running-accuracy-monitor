@@ -905,7 +905,6 @@ def dashboard():
             totals=totals,site=g.user["assigned_site"],db_status="Connected")
 
     current_year = datetime.now().year
-    current_year = datetime.now().year
     year = request.args.get("year", current_year, type=int)
     project_id = request.args.get("project_id", type=int)
     site = request.args.get("site") or None
