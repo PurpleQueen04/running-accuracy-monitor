@@ -1,9 +1,65 @@
 {% extends "base.html" %}
 {% block title %}Error Records Review · Running Accuracy Monitor{% endblock %}
 {% block content %}
-<section class="page-heading"><div><div class="eyebrow">ERROR RECORDS</div><h1>Error Records Review</h1><p>Review imported records, Biller comments, and QC verification.</p></div></section>
-{% with messages = get_flashed_messages(with_categories=true) %}{% for category,message in messages %}<div class="notice notice-{{ category }}">{{ message }}</div>{% endfor %}{% endwith %}
-<section class="panel account-panel"><div class="table-wrap"><table><thead><tr><th>Project / Site</th><th>Billed Date</th><th>PRO</th><th>USERNAME</th><th>Error</th><th>Biller Comment</th><th>QC Explanation</th><th>Verified</th><th>QC Update</th></tr></thead><tbody>
-{% for r in records %}<tr><td>{{ r.project_name }} · {{ r.site }}</td><td>{{ r.billed_date or "—" }}</td><td>{{ r.pro }}</td><td>{{ r.username }}</td><td>{{ r.error_details or r.zb_field or "—" }}</td><td>{{ r.biller_comment or "Pending" }}</td><td>{{ r.qc_explanation or "—" }}</td><td>{{ r.verified_error or "PENDING" }}</td><td><form method="post" action="{{ url_for('update_error_qc',record_id=r.id) }}"><select name="verified_error"><option value="PENDING" {% if r.verified_error in ("","PENDING") %}selected{% endif %}>PENDING</option><option value="Y" {% if r.verified_error=="Y" %}selected{% endif %}>Y</option><option value="N" {% if r.verified_error=="N" %}selected{% endif %}>N</option></select><textarea name="qc_explanation" rows="2" placeholder="QC explanation">{{ r.qc_explanation or "" }}</textarea><button class="primary-button" type="submit">Save</button></form></td></tr>{% else %}<tr><td colspan="9">No Error Records imported yet.</td></tr>{% endfor %}
-</tbody></table></div></section>
+<section class="page-heading error-review-heading">
+  <div>
+    <div class="eyebrow">ERROR RECORDS</div>
+    <h1>Error Records Review</h1>
+    <p>Review imported records, Biller comments, and QC verification.</p>
+  </div>
+</section>
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category,message in messages %}<div class="notice notice-{{ category }}">{{ message }}</div>{% endfor %}
+{% endwith %}
+
+<section class="panel error-review-panel">
+  <div class="error-review-toolbar">
+    <form method="get" action="{{ url_for('error_records_review') }}" class="error-date-filter">
+      <label for="error-record-date">BILLED DATE</label>
+      <select id="error-record-date" name="date" onchange="this.form.submit()">
+        <option value="" {% if not selected_date %}selected{% endif %}>All Dates</option>
+        {% for d in date_options %}
+          <option value="{{ d.isoformat() }}" {% if selected_date == d.isoformat() %}selected{% endif %}>{{ d.strftime("%b %d, %Y") }}</option>
+        {% endfor %}
+      </select>
+      {% if selected_date %}<a class="error-clear-filter" href="{{ url_for('error_records_review') }}">Clear filter</a>{% endif %}
+    </form>
+    <div class="error-record-count"><strong>{{ records|length }}</strong> records shown{% if selected_date %}<span>· {{ selected_date }}</span>{% endif %}</div>
+  </div>
+  <div class="table-wrap error-review-table-wrap">
+    <table class="error-review-table">
+      <thead><tr>
+        <th>Project / Site</th><th>Billed Date</th><th>PRO</th><th>Username</th>
+        <th>Error Details</th><th>Biller Comment</th><th>QC Explanation</th><th>Verified</th><th>QC Update</th>
+      </tr></thead>
+      <tbody>
+      {% for r in records %}
+        <tr>
+          <td class="error-project-cell"><strong>{{ r.project_name }}</strong><span>{{ r.site }}</span></td>
+          <td class="error-date-cell">{{ r.billed_date or "—" }}</td>
+          <td class="error-pro-cell">{{ r.pro }}</td>
+          <td class="error-username-cell">{{ r.username }}</td>
+          <td class="error-detail-cell">{{ r.error_details or r.zb_field or "—" }}</td>
+          <td class="error-comment-cell">{{ r.biller_comment or "Pending" }}</td>
+          <td class="error-explanation-cell">{{ r.qc_explanation or "—" }}</td>
+          <td><span class="error-verified-pill {% if r.verified_error == 'Y' %}is-yes{% elif r.verified_error == 'N' %}is-no{% else %}is-pending{% endif %}">{{ r.verified_error or "PENDING" }}</span></td>
+          <td class="error-qc-cell">
+            <form method="post" action="{{ url_for('update_error_qc',record_id=r.id) }}">
+              <select name="verified_error" aria-label="Verified error">
+                <option value="PENDING" {% if r.verified_error in ("","PENDING") %}selected{% endif %}>PENDING</option>
+                <option value="Y" {% if r.verified_error=="Y" %}selected{% endif %}>Y</option>
+                <option value="N" {% if r.verified_error=="N" %}selected{% endif %}>N</option>
+              </select>
+              <textarea name="qc_explanation" rows="2" placeholder="Enter QC explanation">{{ r.qc_explanation or "" }}</textarea>
+              <button class="primary-button" type="submit">Save Review</button>
+            </form>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="9" class="error-empty-cell">No Error Records found for this date.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
 {% endblock %}

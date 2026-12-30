@@ -457,20 +457,38 @@ def error_records_upload():
 @app.get("/error-records")
 @staff_required
 def error_records_review():
+    selected_date = (request.args.get("date") or "").strip()
+    try:
+        selected_date = date.fromisoformat(selected_date).isoformat() if selected_date else ""
+    except ValueError:
+        selected_date = ""
+
     with engine.begin() as conn:
         ensure_error_tables(conn)
         if g.user["role"] == "admin":
-            records=conn.execute(text("""SELECT e.*,p.name AS project_name,r.biller_comment
+            date_rows = conn.execute(text("""SELECT DISTINCT billed_date FROM error_records
+              WHERE billed_date IS NOT NULL ORDER BY billed_date DESC""")).scalars().all()
+            query = """SELECT e.*,p.name AS project_name,r.biller_comment
               FROM error_records e JOIN projects p ON p.id=e.project_id
               LEFT JOIN biller_error_responses r ON r.error_record_id=e.id
-              ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 500""")).mappings().all()
+              WHERE (:selected_date IS NULL OR e.billed_date = CAST(:selected_date AS DATE))
+              ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 500"""
+            records = conn.execute(text(query), {"selected_date": selected_date or None}).mappings().all()
         else:
-            records=conn.execute(text("""SELECT e.*,p.name AS project_name,r.biller_comment
+            params = {"uid": g.user["id"], "selected_date": selected_date or None}
+            date_rows = conn.execute(text("""SELECT DISTINCT e.billed_date FROM error_records e
+              JOIN user_project_assignments a ON a.project_id=e.project_id AND a.user_id=:uid
+              WHERE e.billed_date IS NOT NULL ORDER BY e.billed_date DESC"""),
+              {"uid": g.user["id"]}).scalars().all()
+            query = """SELECT e.*,p.name AS project_name,r.biller_comment
               FROM error_records e JOIN projects p ON p.id=e.project_id
               JOIN user_project_assignments a ON a.project_id=e.project_id AND a.user_id=:uid
               LEFT JOIN biller_error_responses r ON r.error_record_id=e.id
-              ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 500"""),{"uid":g.user["id"]}).mappings().all()
-    return render_template("error_records_review.html",records=records,db_status="Connected")
+              WHERE (:selected_date = '' OR e.billed_date = CAST(:selected_date AS DATE))
+              ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 500"""
+            records = conn.execute(text(query), params).mappings().all()
+    return render_template("error_records_review.html", records=records,
+      date_options=date_rows, selected_date=selected_date, db_status="Connected")
 
 @app.post("/error-records/<int:record_id>/qc")
 @staff_required
