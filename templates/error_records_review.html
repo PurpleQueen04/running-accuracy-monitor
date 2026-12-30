@@ -51,6 +51,8 @@
               data-action="{{ url_for('update_error_qc', record_id=r.id) }}"
               data-verified="{{ r.verified_error or 'PENDING' }}"
               data-explanation="{{ r.qc_explanation or '' }}"
+              data-pro="{{ r.pro or '—' }}"
+              data-error-details="{{ r.error_details or r.zb_field or '—' }}"
               onclick="openQcResponse(this)">
               {% if r.qc_explanation or r.verified_error in ('Y','N') %}View / Edit QC Response{% else %}Add QC Response{% endif %}
             </button>
@@ -74,6 +76,10 @@
       </div>
       <button type="button" class="qc-response-close" aria-label="Close" onclick="closeQcResponse()">×</button>
     </div>
+    <section class="response-record-context" aria-label="Error record details">
+      <div><span>PRO</span><strong id="qc-response-pro">—</strong></div>
+      <div><span>ERROR DETAILS</span><p id="qc-response-error-details">—</p></div>
+    </section>
     <label for="qc-response-verified">Verified Error</label>
     <select id="qc-response-verified" name="verified_error">
       <option value="PENDING">PENDING</option>
@@ -128,6 +134,9 @@
   }
   .qc-response-dialog::backdrop { background: rgba(15, 23, 42, .48); }
   .qc-response-dialog form { display: grid; gap: 14px; }
+  .response-record-context { display:grid; gap:10px; padding:12px 14px; border:1px solid #dfe5eb; border-radius:10px; background:#f7f9fb; }
+  .response-record-context span { display:block; margin-bottom:3px; color:#718096; font-size:10px; font-weight:700; letter-spacing:.5px; }
+  .response-record-context strong,.response-record-context p { margin:0; color:#243447; font-size:13px; line-height:1.45; overflow-wrap:anywhere; white-space:pre-wrap; }
   .qc-response-dialog-header { display:flex; justify-content:space-between; gap:16px; align-items:flex-start; }
   .qc-response-dialog-header h2 { margin:4px 0; font-size:21px; }
   .qc-response-dialog-header p { margin:0; color:#718096; font-size:13px; }
@@ -147,6 +156,8 @@
     document.getElementById("qc-response-form").action = button.dataset.action;
     document.getElementById("qc-response-verified").value = button.dataset.verified || "PENDING";
     document.getElementById("qc-response-explanation").value = button.dataset.explanation || "";
+    document.getElementById("qc-response-pro").textContent = button.dataset.pro || "—";
+    document.getElementById("qc-response-error-details").textContent = button.dataset.errorDetails || "—";
     dialog.showModal();
     document.getElementById("qc-response-explanation").focus();
   }
