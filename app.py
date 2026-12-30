@@ -2533,6 +2533,17 @@ def _qc_announcement_visible_sql():
     """
 
 
+def _supervisor_announcement_visible_sql():
+    return """
+      a.is_archived=FALSE AND (a.expires_at IS NULL OR a.expires_at >= CURRENT_DATE)
+      AND EXISTS (SELECT 1 FROM app_users author WHERE author.id=a.created_by AND author.role IN ('admin','qc'))
+      AND (a.project_id IS NULL OR EXISTS (
+        SELECT 1 FROM user_project_assignments up
+        WHERE up.user_id=:uid AND up.project_id=a.project_id
+      ))
+    """
+
+
 def _announcement_visible_sql():
     return """
       a.is_archived=FALSE AND (a.expires_at IS NULL OR a.expires_at >= CURRENT_DATE)
@@ -2552,12 +2563,12 @@ def _announcement_visible_sql():
 def notification_context():
     user=getattr(g,"user",None)
     unread_notifications=0
-    if user and user["role"] in ("biller","qc") and engine:
+    if user and user["role"] in ("biller","qc","supervisor") and engine:
         try:
             with engine.begin() as conn:
                 ensure_auth_tables(conn)
                 ensure_notification_tables(conn)
-                visibility=_announcement_visible_sql() if user["role"]=="biller" else _qc_announcement_visible_sql()
+                visibility=(_announcement_visible_sql() if user["role"]=="biller" else _supervisor_announcement_visible_sql() if user["role"]=="supervisor" else _qc_announcement_visible_sql())
                 params={"uid":user["id"]}
                 if user["role"]=="biller":
                     params.update({"username":user["biller_username"],"site":user["assigned_site"]})
@@ -2714,8 +2725,8 @@ def archive_announcement(announcement_id):
 
 @app.get("/notifications")
 def my_notifications():
-    if g.user["role"] not in ("biller","qc"): abort(403)
-    visibility=_announcement_visible_sql() if g.user["role"]=="biller" else _qc_announcement_visible_sql()
+    if g.user["role"] not in ("biller","qc","supervisor"): abort(403)
+    visibility=(_announcement_visible_sql() if g.user["role"]=="biller" else _supervisor_announcement_visible_sql() if g.user["role"]=="supervisor" else _qc_announcement_visible_sql())
     params={"uid":g.user["id"]}
     if g.user["role"]=="biller":
         params.update({"username":g.user["biller_username"],"site":g.user["assigned_site"]})
@@ -2731,8 +2742,8 @@ def my_notifications():
 
 @app.get("/notifications/<int:announcement_id>")
 def notification_detail(announcement_id):
-    if g.user["role"] not in ("biller","qc"): abort(403)
-    visibility=_announcement_visible_sql() if g.user["role"]=="biller" else _qc_announcement_visible_sql()
+    if g.user["role"] not in ("biller","qc","supervisor"): abort(403)
+    visibility=(_announcement_visible_sql() if g.user["role"]=="biller" else _supervisor_announcement_visible_sql() if g.user["role"]=="supervisor" else _qc_announcement_visible_sql())
     params={"id":announcement_id,"uid":g.user["id"]}
     if g.user["role"]=="biller":
         params.update({"username":g.user["biller_username"],"site":g.user["assigned_site"]})
@@ -2753,8 +2764,8 @@ def notification_detail(announcement_id):
 def announcement_attachment(announcement_id):
     with engine.begin() as conn:
         ensure_notification_tables(conn)
-        if g.user["role"] in ("biller","qc"):
-            visibility=_announcement_visible_sql() if g.user["role"]=="biller" else _qc_announcement_visible_sql()
+        if g.user["role"] in ("biller","qc","supervisor"):
+            visibility=(_announcement_visible_sql() if g.user["role"]=="biller" else _supervisor_announcement_visible_sql() if g.user["role"]=="supervisor" else _qc_announcement_visible_sql())
             params={"id":announcement_id,"uid":g.user["id"]}
             if g.user["role"]=="biller":
                 params.update({"username":g.user["biller_username"],"site":g.user["assigned_site"]})
