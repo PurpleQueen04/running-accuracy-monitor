@@ -24,7 +24,7 @@
     <a class="nav-item {% if request.endpoint == 'daily_upload' and request.view_args.source_type == 'INTERNAL' %}active{% endif %}" href="{{ url_for('daily_upload', source_type='INTERNAL') }}">⇧ <span>Upload Internal</span></a>
     <a class="nav-item {% if request.endpoint == 'daily_upload' and request.view_args.source_type == 'EXTERNAL' %}active{% endif %}" href="{{ url_for('daily_upload', source_type='EXTERNAL') }}">⇧ <span>Upload External</span></a>
     <a class="nav-item {% if request.endpoint == 'daily_import_history' %}active{% endif %}" href="{{ url_for('daily_import_history') }}">◷ <span>Import History</span></a>
-    {% if current_account.role == "admin" %}<a class="nav-item {% if request.endpoint == "accounts" %}active{% endif %}" href="{{ url_for('accounts') }}">⚙ <span>Account Management</span></a>{% endif %}
+    {% if current_account.role == "admin" %}<a class="nav-item {% if request.endpoint == "projects" %}active{% endif %}" href="{{ url_for('projects') }}">▦ <span>Projects</span></a><a class="nav-item {% if request.endpoint == "accounts" %}active{% endif %}" href="{{ url_for('accounts') }}">⚙ <span>Account Management</span></a>{% endif %}
     <div class="sidebar-footer"><span class="status-dot"></span> Standalone workspace</div>
   </aside>{% endif %}
   <main class="main {% if not current_account %}auth-main{% endif %}">
