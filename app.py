@@ -539,6 +539,11 @@ def update_error_qc(record_id):
 def my_error_records():
     user=g.user
     if not user or user["role"]!="biller": abort(403)
+    selected_date=(request.args.get("date") or "").strip()
+    try:
+        selected_date=date.fromisoformat(selected_date).isoformat() if selected_date else ""
+    except ValueError:
+        selected_date=""
     with engine.begin() as conn:
         ensure_error_tables(conn)
         if request.method=="POST":
@@ -554,12 +559,19 @@ def my_error_records():
                 conn.execute(text("INSERT INTO biller_error_responses(error_record_id,biller_username,biller_comment) VALUES(:id,:u,:c) ON CONFLICT(error_record_id) DO UPDATE SET biller_comment=EXCLUDED.biller_comment,submitted_at=NOW()"),{"id":rid,"u":user["biller_username"],"c":comment})
                 conn.execute(text("UPDATE error_records SET biller_verified_error=:v,updated_at=NOW() WHERE id=:id"),{"v":biller_verified,"id":rid})
                 flash("Your response has been submitted.","success")
+        base_params={"uid":user["id"],"username":user["biller_username"],"site":user["assigned_site"]}
+        date_options=conn.execute(text("""SELECT DISTINCT e.billed_date FROM error_records e
+          JOIN user_project_assignments a ON a.project_id=e.project_id AND a.user_id=:uid
+          WHERE lower(e.username)=lower(:username) AND e.site=:site AND e.billed_date IS NOT NULL
+          ORDER BY e.billed_date DESC"""),base_params).scalars().all()
+        query_params={**base_params,"selected_date":selected_date or ""}
         records=conn.execute(text("""SELECT e.*,p.name AS project_name,r.biller_comment FROM error_records e
           JOIN projects p ON p.id=e.project_id JOIN user_project_assignments a ON a.project_id=e.project_id AND a.user_id=:uid
           LEFT JOIN biller_error_responses r ON r.error_record_id=e.id
           WHERE lower(e.username)=lower(:username) AND e.site=:site
-          ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 1000"""),{"uid":user["id"],"username":user["biller_username"],"site":user["assigned_site"]}).mappings().all()
-    return render_template("my_error_records.html",records=records,db_status="Connected")
+            AND (CAST(:selected_date AS TEXT) = '' OR e.billed_date = CAST(:selected_date AS DATE))
+          ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 1000"""),query_params).mappings().all()
+    return render_template("my_error_records.html",records=records,date_options=date_options,selected_date=selected_date,db_status="Connected")
 
 
 
