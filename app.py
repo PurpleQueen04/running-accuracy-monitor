@@ -2463,10 +2463,9 @@ def announcements():
         rows=conn.execute(text("""SELECT a.*,p.name project_name,u.full_name author_name
           FROM announcements a LEFT JOIN projects p ON p.id=a.project_id
           LEFT JOIN app_users u ON u.id=a.created_by
-          WHERE (:admin OR a.created_by=:uid OR a.project_id IN
-            (SELECT project_id FROM user_project_assignments WHERE user_id=:uid))
+          WHERE (:admin AND u.role='admin') OR (:qc AND a.created_by=:uid)
           ORDER BY a.is_archived,a.created_at DESC LIMIT 300"""),
-          {"admin":g.user["role"]=="admin","uid":g.user["id"]}).mappings().all()
+          {"admin":g.user["role"]=="admin","qc":g.user["role"]=="qc","uid":g.user["id"]}).mappings().all()
     return render_template("announcements.html",announcements=rows,projects=get_accessible_projects(g.user),db_status="Connected")
 
 
