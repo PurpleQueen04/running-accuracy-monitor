@@ -344,6 +344,127 @@ def ensure_error_tables(conn):
     """))
 
 
+@app.route("/error-records/upload", methods=["GET", "POST"])
+@admin_required
+def error_records_upload():
+    projects = get_projects()
+    if request.method == "POST":
+        project_id = request.form.get("project_id", type=int)
+        site = (request.form.get("site") or "").strip()
+        upload = request.files.get("file")
+        if not any(int(p["id"]) == project_id for p in projects) or site not in ("Leyte", "Manila") or not upload or not upload.filename:
+            flash("Select a project, site, and ERROR workbook.", "error")
+            return redirect(url_for("error_records_upload"))
+        try:
+            filename = (upload.filename or "").lower()
+            raw = upload.read()
+            if filename.endswith(".xlsx"):
+                from openpyxl import load_workbook
+                wb = load_workbook(BytesIO(raw), read_only=True, data_only=True)
+                sheets = [(ws.title, list(ws.iter_rows(values_only=True))) for ws in wb.worksheets]
+                wb.close()
+            elif filename.endswith(".ods"):
+                sheets = read_ods_stream(raw)
+            else:
+                raise ValueError("Only .xlsx and .ods ERROR workbooks are supported.")
+            selected = None
+            for sheet_name, sheet_rows in sheets:
+                for row_index, row in enumerate(sheet_rows[:30]):
+                    headers = [normalized_header(v) for v in (row or [])]
+                    has_user = any(v in headers for v in ("USERNAME", "USER", "USER NAME"))
+                    has_pro = any(v in headers for v in ("PRO", "PRO NUMBER", "PRO#"))
+                    if has_user and has_pro:
+                        selected = (headers, sheet_rows[row_index + 1:])
+                        break
+                if selected:
+                    break
+            if not selected:
+                raise ValueError("ERROR workbook must contain USERNAME and PRO/PRO NUMBER columns.")
+            headers, data_rows = selected
+            positions = {h:i for i,h in enumerate(headers) if h}
+            aliases = {"username":("USERNAME","USER","USER NAME"),"pro":("PRO","PRO NUMBER","PRO#"),"billed_date":("BILLED DATE","DATE"),"source":("SOURCE","ORIGIN"),"audit_type":("AUDIT TYPE","TYPE"),"biller_name":("BILLER NAME","BILLER","NAME"),"id_number":("ID NUMBER","ID","EMPLOYEE ID"),"auditor":("AUDITOR","AUDIT BY"),"zb_field":("ZB FIELD","FIELD"),"error_details":("ERROR DETAILS","ERROR","DETAILS")}
+            indices = {k:next((positions[a] for a in names if a in positions),None) for k,names in aliases.items()}
+            def cell(row, key):
+                i = indices[key]
+                return row[i] if i is not None and i < len(row) else None
+            rows = []
+            for row in data_rows:
+                if not row or all(v is None or str(v).strip()=="" for v in row):
+                    continue
+                username, pro = str(cell(row,"username") or "").strip(), str(cell(row,"pro") or "").strip()
+                if not username or not pro:
+                    continue
+                billed = cell(row,"billed_date")
+                if isinstance(billed, datetime): billed = billed.date()
+                elif isinstance(billed, str) and billed.strip(): billed = date.fromisoformat(parse_work_date(billed))
+                elif not isinstance(billed, date): billed = None
+                def clean(v): return str(v).strip() if v is not None else None
+                rows.append({"username":username,"pro":pro,"billed_date":billed,"source":clean(cell(row,"source")),"audit_type":clean(cell(row,"audit_type")),"biller_name":clean(cell(row,"biller_name")),"id_number":clean(cell(row,"id_number")),"auditor":clean(cell(row,"auditor")),"zb_field":clean(cell(row,"zb_field")),"error_details":clean(cell(row,"error_details"))})
+            if not rows: raise ValueError("No valid rows found. Each record needs USERNAME and PRO.")
+            if len(rows) > 10000: raise ValueError("Maximum 10,000 ERROR rows per upload.")
+            with engine.begin() as conn:
+                ensure_error_tables(conn)
+                for row in rows:
+                    key_data = [str(row.get(k) or "") for k in ("billed_date","source","audit_type","biller_name","username","id_number","auditor","pro","zb_field","error_details")]
+                    record_key = __import__("hashlib").sha256("\x1f".join(key_data + [str(project_id),site]).encode()).hexdigest()
+                    conn.execute(text("""INSERT INTO error_records(record_key,billed_date,source,audit_type,biller_name,username,id_number,auditor,pro,zb_field,error_details,project_id,site)
+                      VALUES(:key,:billed,:source,:audit,:biller,:username,:id,:auditor,:pro,:field,:details,:project,:site)
+                      ON CONFLICT(record_key) DO UPDATE SET billed_date=EXCLUDED.billed_date,source=EXCLUDED.source,audit_type=EXCLUDED.audit_type,biller_name=EXCLUDED.biller_name,id_number=EXCLUDED.id_number,auditor=EXCLUDED.auditor,zb_field=EXCLUDED.zb_field,error_details=EXCLUDED.error_details,updated_at=NOW()"""),
+                      {"key":record_key,"billed":row["billed_date"],"source":row["source"],"audit":row["audit_type"],"biller":row["biller_name"],"username":row["username"],"id":row["id_number"],"auditor":row["auditor"],"pro":row["pro"],"field":row["zb_field"],"details":row["error_details"],"project":project_id,"site":site})
+            flash(f"Imported or updated {len(rows)} new-system ERROR records. Existing comments and QC fields were preserved.","success")
+        except Exception as exc:
+            flash(f"Import failed: {exc}","error")
+        return redirect(url_for("error_records_upload"))
+    return render_template("error_records_upload.html", projects=projects, db_status="Connected")
+
+@app.get("/error-records")
+@admin_required
+def error_records_review():
+    with engine.begin() as conn:
+        ensure_error_tables(conn)
+        records=conn.execute(text("""SELECT e.*,p.name AS project_name,r.biller_comment
+          FROM error_records e JOIN projects p ON p.id=e.project_id
+          LEFT JOIN biller_error_responses r ON r.error_record_id=e.id
+          ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 500""")).mappings().all()
+    return render_template("error_records_review.html",records=records,db_status="Connected")
+
+@app.post("/error-records/<int:record_id>/qc")
+@admin_required
+def update_error_qc(record_id):
+    verified=(request.form.get("verified_error") or "").strip().upper()
+    explanation=(request.form.get("qc_explanation") or "").strip()
+    if verified not in ("","Y","N","PENDING"):
+        flash("VERIFIED ERROR must be Y, N, or PENDING.","error")
+        return redirect(url_for("error_records_review"))
+    with engine.begin() as conn:
+        ensure_error_tables(conn)
+        conn.execute(text("UPDATE error_records SET verified_error=:v,qc_explanation=:q,qc_name=:n,updated_at=NOW() WHERE id=:id"),{"v":verified,"q":explanation,"n":g.user["full_name"],"id":record_id})
+    flash("QC review saved.","success")
+    return redirect(url_for("error_records_review"))
+
+@app.route("/my-error-records", methods=["GET","POST"])
+def my_error_records():
+    user=g.user
+    if not user or user["role"]!="biller": abort(403)
+    with engine.begin() as conn:
+        ensure_error_tables(conn)
+        if request.method=="POST":
+            rid=request.form.get("record_id",type=int)
+            comment=(request.form.get("biller_comment") or "").strip()
+            allowed=conn.execute(text("SELECT e.id FROM error_records e JOIN user_project_assignments a ON a.project_id=e.project_id AND a.user_id=:uid WHERE e.id=:id AND lower(e.username)=lower(:username) AND e.site=:site"),{"uid":user["id"],"id":rid,"username":user["biller_username"],"site":user["assigned_site"]}).scalar_one_or_none() if rid else None
+            if not comment or allowed is None:
+                flash("Record not found in your assigned project/site, or comment is blank.","error")
+            else:
+                conn.execute(text("INSERT INTO biller_error_responses(error_record_id,biller_username,biller_comment) VALUES(:id,:u,:c) ON CONFLICT(error_record_id) DO UPDATE SET biller_comment=EXCLUDED.biller_comment,submitted_at=NOW()"),{"id":rid,"u":user["biller_username"],"c":comment})
+                flash("Your comment has been submitted.","success")
+        records=conn.execute(text("""SELECT e.*,p.name AS project_name,r.biller_comment FROM error_records e
+          JOIN projects p ON p.id=e.project_id JOIN user_project_assignments a ON a.project_id=e.project_id AND a.user_id=:uid
+          LEFT JOIN biller_error_responses r ON r.error_record_id=e.id
+          WHERE lower(e.username)=lower(:username) AND e.site=:site
+          ORDER BY e.billed_date DESC NULLS LAST,e.id DESC LIMIT 1000"""),{"uid":user["id"],"username":user["biller_username"],"site":user["assigned_site"]}).mappings().all()
+    return render_template("my_error_records.html",records=records,db_status="Connected")
+
+
 
 @app.route("/projects", methods=["GET", "POST"])
 @admin_required
