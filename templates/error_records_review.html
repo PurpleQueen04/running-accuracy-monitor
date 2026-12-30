@@ -48,6 +48,7 @@
               class="primary-button qc-response-button"
               type="button"
               data-record-id="{{ r.id }}"
+              data-action="{{ url_for('update_error_qc', record_id=r.id) }}"
               data-verified="{{ r.verified_error or 'PENDING' }}"
               data-explanation="{{ r.qc_explanation or '' }}"
               onclick="openQcResponse(this)">
@@ -73,7 +74,6 @@
       </div>
       <button type="button" class="qc-response-close" aria-label="Close" onclick="closeQcResponse()">×</button>
     </div>
-    <input type="hidden" name="record_id" id="qc-response-record-id">
     <label for="qc-response-verified">Verified Error</label>
     <select id="qc-response-verified" name="verified_error">
       <option value="PENDING">PENDING</option>
@@ -118,7 +118,7 @@
 <script>
   function openQcResponse(button) {
     const dialog = document.getElementById("qc-response-dialog");
-    document.getElementById("qc-response-record-id").value = button.dataset.recordId;
+    document.getElementById("qc-response-form").action = button.dataset.action;
     document.getElementById("qc-response-verified").value = button.dataset.verified || "PENDING";
     document.getElementById("qc-response-explanation").value = button.dataset.explanation || "";
     dialog.showModal();
