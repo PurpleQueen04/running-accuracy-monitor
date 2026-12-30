@@ -50,8 +50,8 @@
     <div class="panel-heading"><div><h2>Daily Accuracy Trend</h2><p>Daily imported values · {{ month }}</p></div><span class="subtle-tag">DAILY TREND</span></div>
     <div class="daily-chart-wrap">
       <svg viewBox="0 0 900 330" role="img" aria-label="Daily Internal and External accuracy trend">
-        {% for tick in [80,85,90,95,100] %}
-          <line x1="62" x2="850" y1="{{ 250 - ((tick - 75) * 8) }}" y2="{{ 250 - ((tick - 75) * 8) }}" stroke="#e7ebf0" stroke-width="1"/>
+        {% for tick in [100,90,80,70,60,50] %}
+          <line x1="62" x2="850" y1="{{ 250 - ((tick - 50) * 4) }}" y2="{{ 250 - ((tick - 75) * 8) }}" stroke="#e7ebf0" stroke-width="1"/>
           <text x="50" y="{{ 254 - ((tick - 75) * 8) }}" text-anchor="end" fill="#8792a1" font-size="12">{{ '%.0f'|format(tick) }}%</text>
         {% endfor %}
         {% for series in project.chart_series %}
