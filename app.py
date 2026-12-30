@@ -37,7 +37,7 @@ def ensure_auth_tables(conn):
         CREATE TABLE IF NOT EXISTS app_users (
             id BIGSERIAL PRIMARY KEY, username VARCHAR(80) NOT NULL UNIQUE,
             full_name VARCHAR(160) NOT NULL, password_hash TEXT NOT NULL,
-            role VARCHAR(10) NOT NULL CHECK (role IN ('admin','qc','biller')),
+            role VARCHAR(10) NOT NULL CHECK (role IN ('admin','qc','biller','supervisor')),
             is_active BOOLEAN NOT NULL DEFAULT TRUE,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -49,13 +49,13 @@ def ensure_auth_tables(conn):
             IF EXISTS (
                 SELECT 1 FROM pg_constraint
                 WHERE conname='app_users_role_check'
-                  AND pg_get_constraintdef(oid) NOT LIKE '%biller%'
+                  AND pg_get_constraintdef(oid) NOT LIKE '%supervisor%'
             ) THEN
                 ALTER TABLE app_users DROP CONSTRAINT app_users_role_check;
             END IF;
             IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='app_users_role_check') THEN
                 ALTER TABLE app_users ADD CONSTRAINT app_users_role_check
-                CHECK (role IN ('admin','qc','biller'));
+                CHECK (role IN ('admin','qc','biller','supervisor'));
             END IF;
         END $migration$;
     """))
@@ -101,7 +101,7 @@ def project_is_accessible(project_id):
 def resolve_project_selection(projects, project_id):
     """Keep QC users inside their assignments and avoid an implicit All Projects view."""
     user = getattr(g, "user", None)
-    if user and user["role"] in ("qc", "biller") and projects:
+    if user and user["role"] in ("qc", "biller", "supervisor") and projects:
         assigned_ids = {int(project["id"]) for project in projects}
         if project_id is None:
             return int(projects[0]["id"])
@@ -213,7 +213,7 @@ def accounts():
         assigned_site=(request.form.get("assigned_site") or "").strip()
         if assigned_site not in ("", "Leyte", "Manila"):
             assigned_site=""
-        if not username or not full_name or role not in ("admin","qc","biller") or len(password)<10:
+        if not username or not full_name or role not in ("admin","qc","biller","supervisor") or len(password)<10:
             flash("Complete the account details. Password must be at least 10 characters.","error")
         elif role=="admin" and project_ids:
             flash("Admin accounts automatically access all active projects.","error")
@@ -225,6 +225,8 @@ def accounts():
                                        {"ids":project_ids}).scalars().all() if project_ids else []
                     if len(valid)!=len(project_ids):
                         raise ValueError("One or more selected projects are invalid.")
+                    if role == "supervisor" and len(project_ids) != 1:
+                        raise ValueError("Supervisor accounts require exactly one project assignment.")
                     if role == "biller" and (not biller_username or not project_ids or not assigned_site):
                         raise ValueError("Biller accounts require the exact ERROR workbook USERNAME, at least one project, and a site.")
                     if role != "biller":
@@ -234,7 +236,7 @@ def accounts():
                         VALUES (:u,:n,:p,:r,:bu,:site) RETURNING id"""),
                         {"u":username,"n":full_name,"p":generate_password_hash(password),"r":role,
                          "bu":biller_username,"site":assigned_site}).scalar_one()
-                    if role in ("qc","biller"):
+                    if role in ("qc","biller","supervisor"):
                         for pid in project_ids:
                             conn.execute(text("INSERT INTO user_project_assignments(user_id,project_id) VALUES (:u,:p)"),{"u":uid,"p":pid})
                 flash("Account created.","success")
@@ -264,7 +266,7 @@ def update_account(user_id):
     assigned_site=(request.form.get("assigned_site") or "").strip()
     if assigned_site not in ("", "Leyte", "Manila"):
         assigned_site=""
-    if not full_name or role not in ("admin","qc","biller") or (password and len(password)<10) or (role=="admin" and project_ids) or (role=="biller" and (not biller_username or not project_ids or not assigned_site)):
+    if not full_name or role not in ("admin","qc","biller") or (password and len(password)<10) or (role=="admin" and project_ids) or (role=="biller" and (not biller_username or not project_ids or not assigned_site)) or (role=="supervisor" and len(project_ids)!=1):
         flash("Invalid account details or assignments.","error")
         return redirect(url_for("accounts"))
     try:
@@ -288,7 +290,7 @@ def update_account(user_id):
                   "site":assigned_site if role=="biller" else None,"has_password":bool(password),
                   "hash":generate_password_hash(password) if password else None,"id":user_id})
             conn.execute(text("DELETE FROM user_project_assignments WHERE user_id=:id"),{"id":user_id})
-            if role in ("qc","biller"):
+            if role in ("qc","biller","supervisor"):
                 for pid in project_ids:
                     conn.execute(text("INSERT INTO user_project_assignments(user_id,project_id) VALUES (:u,:p)"),{"u":user_id,"p":pid})
         flash("Account updated. Blank password keeps the current password.","success")
