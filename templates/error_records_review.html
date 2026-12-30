@@ -44,7 +44,7 @@
     <table class="error-review-table">
       <thead><tr>
         <th>Project / Site</th><th>Billed Date</th><th>PRO</th><th>Username</th>
-        <th>Error Details</th><th>Biller Verified</th><th>Biller Comment</th><th>QC Explanation</th><th>QC Verified</th><th>QC Response</th>
+        <th>Error Details</th><th>Biller Verified</th><th>Biller Comment</th><th>QC Explanation</th><th>QC Verified</th>{% if current_account.role == 'qc' %}<th>QC Response</th>{% endif %}
       </tr></thead>
       <tbody>
       {% for r in records %}
@@ -58,6 +58,7 @@
           <td class="error-comment-cell">{{ r.biller_comment or "Pending" }}</td>
           <td class="error-explanation-cell">{{ r.qc_explanation or "—" }}</td>
           <td><span class="error-verified-pill {% if r.verified_error == 'Y' %}is-yes{% elif r.verified_error == 'N' %}is-no{% else %}is-pending{% endif %}">{{ r.verified_error or "PENDING" }}</span></td>
+          {% if current_account.role == 'qc' %}
           <td class="error-qc-cell">
             <button
               class="primary-button qc-response-button"
@@ -72,15 +73,17 @@
               {% if r.qc_explanation or r.verified_error in ('Y','N') %}View / Edit QC Response{% else %}Add QC Response{% endif %}
             </button>
           </td>
+          {% endif %}
         </tr>
       {% else %}
-        <tr><td colspan="10" class="error-empty-cell">No Error Records found for this date.</td></tr>
+        <tr><td colspan="{% if current_account.role == 'qc' %}10{% else %}9{% endif %}" class="error-empty-cell">No Error Records found for this date.</td></tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
 </section>
 
+{% if current_account.role == 'qc' %}
 <dialog id="qc-response-dialog" class="qc-response-dialog">
   <form method="post" id="qc-response-form">
     <div class="qc-response-dialog-header">
@@ -109,9 +112,12 @@
     </div>
   </form>
 </dialog>
+{% endif %}
 
 <style>
+  {% if current_account.role == 'qc' %}
   .qc-response-button { white-space:normal; min-width:0; width:100%; padding:7px 6px; font-size:9px; line-height:1.25; }
+  {% endif %}
   /* Keep the complete QC review table within the page width. */
   .error-review-table-wrap { overflow-x:hidden; }
   .error-review-table { width:100%; min-width:0; max-width:100%; table-layout:fixed; }
@@ -166,6 +172,7 @@
     .qc-response-dialog-actions { flex-wrap:wrap; }
   }
 </style>
+{% if current_account.role == 'qc' %}
 <script>
   function openQcResponse(button) {
     const dialog = document.getElementById("qc-response-dialog");
@@ -181,4 +188,5 @@
     document.getElementById("qc-response-dialog").close();
   }
 </script>
+{% endif %}
 {% endblock %}
