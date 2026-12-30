@@ -2339,7 +2339,7 @@ def _announcement_visible_sql():
       a.is_archived=FALSE AND (a.expires_at IS NULL OR a.expires_at >= CURRENT_DATE)
       AND (
         a.audience='ALL'
-        OR (a.audience='BILLER' AND lower(a.biller_username)=lower(:username))
+        OR (a.audience='BILLER' AND lower(a.biller_username)=lower(:username) AND (a.project_id IS NULL OR EXISTS (SELECT 1 FROM user_project_assignments up WHERE up.user_id=:uid AND up.project_id=a.project_id)) AND (a.site IS NULL OR a.site=:site))
         OR (a.audience='SITE' AND a.site=:site AND
             (a.project_id IS NULL OR EXISTS (SELECT 1 FROM user_project_assignments up WHERE up.user_id=:uid AND up.project_id=a.project_id)))
         OR (a.audience='PROJECT' AND EXISTS
