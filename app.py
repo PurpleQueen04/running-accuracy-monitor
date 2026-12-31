@@ -2150,9 +2150,15 @@ def accuracy_trends():
                                SUM(CASE WHEN source_type='EXTERNAL' AND accuracy_woc_pct IS NOT NULL AND audited > 0 THEN accuracy_woc_pct * audited ELSE 0 END)
                                  / NULLIF(SUM(CASE WHEN source_type='EXTERNAL' AND accuracy_woc_pct IS NOT NULL AND audited > 0 THEN audited ELSE 0 END), 0) AS accuracy_woc,
                                SUM(CASE WHEN source_type='EXTERNAL' AND accuracy_woc_pct IS NOT NULL AND audited > 0 THEN audited ELSE 0 END) AS accuracy_woc_weight
-                        FROM daily_biller_accuracy
+                        FROM (
+                            SELECT project_id, source_type, work_date, accuracy_pct, accuracy_woc_pct, audited, site
+                            FROM daily_biller_accuracy
+                            UNION ALL
+                            SELECT project_id, source_type, work_date, accuracy_pct, accuracy_woc_pct, audited, site
+                            FROM daily_project_accuracy
+                        ) AS accuracy_records
                         WHERE project_id = ANY(:project_ids)
-                          AND (:project_id IS NULL OR project_id = :project_id)
+                          AND (CAST(:project_id AS BIGINT) IS NULL OR project_id = CAST(:project_id AS BIGINT))
                           AND (CAST(:site AS VARCHAR) IS NULL OR site = CAST(:site AS VARCHAR))
                           AND EXTRACT(YEAR FROM work_date) = :year
                         GROUP BY project_id, source_type, EXTRACT(MONTH FROM work_date)
@@ -2173,10 +2179,16 @@ def accuracy_trends():
                                  / NULLIF(SUM(CASE WHEN accuracy_pct IS NOT NULL AND audited > 0 THEN audited ELSE 0 END), 0) AS accuracy,
                                SUM(CASE WHEN source_type='EXTERNAL' AND accuracy_woc_pct IS NOT NULL AND audited > 0 THEN accuracy_woc_pct * audited ELSE 0 END)
                                  / NULLIF(SUM(CASE WHEN source_type='EXTERNAL' AND accuracy_woc_pct IS NOT NULL AND audited > 0 THEN audited ELSE 0 END), 0) AS accuracy_woc
-                        FROM daily_biller_accuracy
+                        FROM (
+                            SELECT project_id, source_type, work_date, accuracy_pct, accuracy_woc_pct, audited, site
+                            FROM daily_biller_accuracy
+                            UNION ALL
+                            SELECT project_id, source_type, work_date, accuracy_pct, accuracy_woc_pct, audited, site
+                            FROM daily_project_accuracy
+                        ) AS accuracy_records
                         WHERE project_id = ANY(:project_ids)
-                          AND (:project_id IS NULL OR project_id = :project_id)
-                          AND (:site IS NULL OR site = :site)
+                          AND (CAST(:project_id AS BIGINT) IS NULL OR project_id = CAST(:project_id AS BIGINT))
+                          AND (CAST(:site AS VARCHAR) IS NULL OR site = CAST(:site AS VARCHAR))
                           AND EXTRACT(YEAR FROM work_date) = :year
                           AND site IS NOT NULL AND TRIM(site) <> ''
                         GROUP BY project_id, site, source_type, EXTRACT(MONTH FROM work_date)
