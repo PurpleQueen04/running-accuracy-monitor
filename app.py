@@ -2616,9 +2616,17 @@ def parse_speed_workbook(file_storage):
                     bills = 0.0
                 if bills < 0:
                     raise ValueError("BILLS PROCESSED cannot be negative")
-            # Blank MANHOURS, like blank BILLS PROCESSED, means zero.
+            # Blank or non-numeric MANHOURS, like BILLS PROCESSED, means zero.
             manhours_value = at(row, indexes["manhours"])
-            manhours = 0.0 if manhours_value is None or str(manhours_value).strip() == "" else numeric(manhours_value, "MANHOURS")
+            if manhours_value is None or str(manhours_value).strip() == "":
+                manhours = 0.0
+            else:
+                try:
+                    manhours = float(str(manhours_value).replace(",", "").strip())
+                except (TypeError, ValueError):
+                    manhours = 0.0
+                if manhours < 0:
+                    raise ValueError("MANHOURS cannot be negative")
             # OT is optional: blank cells mean zero overtime hours.
             ot_value = at(row, indexes["ot_hours"])
             ot_hours = 0.0 if ot_value is None or str(ot_value).strip() == "" else numeric(ot_value, "OT HRS")
