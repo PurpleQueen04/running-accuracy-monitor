@@ -2607,7 +2607,9 @@ def parse_speed_workbook(file_storage):
             work_date = date.fromisoformat(parse_work_date(at(row, indexes["date"])))
             bills = numeric(at(row, indexes["bills_processed"]), "BILLS PROCESSED")
             manhours = numeric(at(row, indexes["manhours"]), "MANHOURS")
-            ot_hours = numeric(at(row, indexes["ot_hours"]), "OT HRS")
+            # OT is optional: blank cells mean zero overtime hours.
+            ot_value = at(row, indexes["ot_hours"])
+            ot_hours = 0.0 if ot_value is None or str(ot_value).strip() == "" else numeric(ot_value, "OT HRS")
             week_start = work_date - timedelta(days=work_date.weekday())
             total_hours = manhours + ot_hours
             if total_hours <= 0:
