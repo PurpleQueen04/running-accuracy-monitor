@@ -1709,7 +1709,7 @@ def dashboard():
             # Each marker tooltip reports all three source metrics for that project/month.
             palette = ["#4568e8", "#8064d9", "#2d9eb5", "#d18a35", "#2f9b72", "#c65b78"]
             if selected_project:
-                chart_rows = selected_rows
+                chart_sites = [site] if site else ["Leyte", "Manila"]
                 definitions = [
                     ("External Accuracy - WC", "external_accuracy_wc", palette[0]),
                     ("External Accuracy - WOC", "external_accuracy_woc", palette[1]),
@@ -1717,25 +1717,31 @@ def dashboard():
                     ("Internal Accuracy", "internal_accuracy", palette[2]),
                 ]
                 for label, key, color in definitions:
-                    values = {int(r["report_month"]): number(r[key]) for r in chart_rows if r.get(key) is not None}
-                    points, markers = [], []
-                    for month_num, value in sorted(values.items()):
-                        x = 58 + (month_num - 1) * 59
-                        y = 210 - ((max(80, min(100, value)) - 80) * 8)
-                        points.append(f"{x:.1f},{y:.1f}")
-                        month_row = next((r for r in chart_rows if int(r["report_month"]) == month_num), {})
-                        tooltip_values = [
-                            ("Internal Accuracy", month_row.get("internal_accuracy")),
-                            ("External Accuracy - WC", month_row.get("external_accuracy_wc")),
-                            ("External Accuracy - WOC", month_row.get("external_accuracy_woc")),
-                            ("External Accuracy - Projected WOC", month_row.get("external_projected_woc")),
-                        ]
-                        tooltip = [f"{month_labels[month_num-1]}"]
-                        tooltip.extend(f"{name}: {float(v):.2f}%" if v is not None else f"{name}: No data"
-                                       for name, v in tooltip_values)
-                        markers.append({"x": f"{x:.1f}", "y": f"{y:.1f}", "value": f"{value:.2f}", "title": " | ".join(tooltip)})
-                    if points:
-                        trend_series.append({"label": label, "color": color, "points": " ".join(points), "markers": markers})
+                    for site_index, site_name in enumerate(chart_sites):
+                        chart_rows = monthly_rows_for(project_id, site_name)
+                        values = {int(r["report_month"]): number(r[key]) for r in chart_rows if r.get(key) is not None}
+                        points, markers = [], []
+                        for month_num, value in sorted(values.items()):
+                            x = 58 + (month_num - 1) * 59
+                            y = 210 - ((max(80, min(100, value)) - 80) * 8)
+                            points.append(f"{x:.1f},{y:.1f}")
+                            month_row = next((r for r in chart_rows if int(r["report_month"]) == month_num), {})
+                            tooltip_values = [
+                                ("Internal Accuracy", month_row.get("internal_accuracy")),
+                                ("External Accuracy - WC", month_row.get("external_accuracy_wc")),
+                                ("External Accuracy - WOC", month_row.get("external_accuracy_woc")),
+                                ("External Accuracy - Projected WOC", month_row.get("external_projected_woc")),
+                            ]
+                            tooltip = [f"{month_labels[month_num-1]} · {site_name}"]
+                            tooltip.extend(f"{name}: {float(v):.2f}%" if v is not None else f"{name}: No data"
+                                           for name, v in tooltip_values)
+                            markers.append({"x": f"{x:.1f}", "y": f"{y:.1f}", "value": f"{value:.2f}", "title": " | ".join(tooltip)})
+                        if points:
+                            trend_series.append({
+                                "label": f"{label} · {site_name}" if not site else label,
+                                "metric": label, "site": site_name, "color": palette[(site_index + (definitions.index((label,key,color))*2)) % len(palette)],
+                                "points": " ".join(points), "markers": markers,
+                            })
             else:
                 for index, project in enumerate(projects):
                     chart_rows = monthly_rows_for(project["id"], site)
@@ -1787,6 +1793,7 @@ def dashboard():
         totals = {"billed": 0, "audited": 0, "errors": 0, "disputes": 0}
 
     selected_project = next((p for p in projects if p["id"] == project_id), None)
+    trend_metric_options = list(dict.fromkeys(s.get("metric", s["label"]) for s in trend_series))
     return render_template(
         "dashboard.html",
         year=year,
@@ -1800,6 +1807,7 @@ def dashboard():
         comparison_rows=comparison_rows,
         below_target=below_target,
         trend_series=trend_series,
+        trend_metric_options=trend_metric_options,
         month_labels=month_labels,
         db_status=db_status,
     )
