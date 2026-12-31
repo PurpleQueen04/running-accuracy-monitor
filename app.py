@@ -2105,7 +2105,7 @@ def accuracy_trends():
     if site not in (None, "Leyte", "Manila"):
         site = None
     db_status, projects = "Not configured", []
-    monthly, summaries, insights = {}, [], []
+    monthly, site_monthly, summaries, insights = {}, {}, [], []
     month_labels = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
     palette = ["#2463eb", "#8064d9", "#0f9f91", "#d18a35", "#c65353", "#2d9eb5"]
     if engine:
@@ -2161,7 +2161,6 @@ def accuracy_trends():
                         GROUP BY project_id, site, source_type, EXTRACT(MONTH FROM work_date)
                         ORDER BY project_id, site, source_type, report_month
                     """), {"project_ids":project_ids,"project_id":project_id,"site":site,"year":year}).mappings().all()
-                    site_monthly = {}
                     for rec in site_records:
                         pid, site_name, month, source = int(rec["project_id"]), rec["site"], int(rec["report_month"]), rec["source_type"]
                         site_monthly.setdefault(pid, {}).setdefault(site_name, {}).setdefault(month, {})[source] = {
