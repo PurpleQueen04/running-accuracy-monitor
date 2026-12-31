@@ -5,14 +5,14 @@
   <div>
     <div class="eyebrow">SUPERVISOR WORKSPACE · {{ project.name }}</div>
     <h1>Upload Speed</h1>
-    <p>Import daily biller speed records. WEEK and Target Speed are derived from the matching External file's LOS (wk) value.</p>
+    <p>Import daily biller speed records. SITE and WEEK are identified from the matching External upload; Target Speed is calculated from the LOS (wk) value.</p>
   </div>
   <a class="secondary-button" href="{{ url_for('download_speed_template') }}">Download Excel Template</a>
 </section>
 
 <section class="panel account-panel" style="margin-bottom:18px">
   <div class="panel-heading">
-    <div><h2>Speed Workbook Upload</h2><p>Supported formats: .xlsx and .ods. USER must match the biller's username in Account Management. A matching External record for the same project, user, date, and site must already exist.</p></div>
+    <div><h2>Speed Workbook Upload</h2><p>Supported formats: .xlsx and .ods. USER must match the biller name/username in the External upload. SITE is always taken from External records; it cannot be entered or overridden in the Speed workbook.</p></div>
   </div>
   <form method="post" enctype="multipart/form-data" class="announcement-form">
     <label class="wide">SPEED WORKBOOK
@@ -44,7 +44,7 @@
       {% endfor %}</tbody>
     </table>
   </div>
-  <p class="muted" style="margin-top:10px">WEEK and Target Speed are automatically read from LOS (wk) in the matching External record (same project, user, date, and site).</p>
+  <p class="muted" style="margin-top:10px">SITE and LOS (wk) are automatically identified from the nearest External record (same project and user, within 7 days). If no nearby External record exists, a verified WEEK OVERRIDE may be used, but SITE must still be uniquely available from that biller's External upload history.</p>
 </section>
 {% endif %}
 
