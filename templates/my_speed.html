@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}My Speed · Running Accuracy Monitor{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div><div class="eyebrow">MY WORKSPACE</div><h1>My Speed</h1><p>Daily speed results and weekly targets uploaded by your Supervisor.</p></div>
+</section>
+<section class="panel" style="margin-bottom:18px">
+  <form method="get" style="display:flex;gap:14px;align-items:end;flex-wrap:wrap">
+    <label style="min-width:190px">SELECT MONTH
+      <input type="month" name="month" value="{{ month }}" onchange="this.form.submit()">
+    </label>
+  </form>
+</section>
+<section class="accuracy-strip" style="margin-bottom:18px">
+  <article><span>BILLS PROCESSED</span><strong>{{ summary.bills }}</strong></article>
+  <article><span>TOTAL HOURS</span><strong>{{ '%.2f'|format(summary.hours) }}</strong></article>
+  <article><span>OVERALL SPEED</span><strong>{% if summary.speed is not none %}{{ '%.2f'|format(summary.speed) }}{% else %}—{% endif %}</strong></article>
+</section>
+<section class="panel">
+  <div class="panel-heading"><div><h2>Daily Speed Records</h2><p>Only your own records are shown. Weekly targets follow Monday–Sunday.</p></div></div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>WEEK</th><th>DATE</th><th>WEEK START</th><th>BILLS PROCESSED</th><th>MANHOURS</th><th>OT HRS</th><th>TOTAL HOURS</th><th>SPEED</th><th>WEEKLY TARGET</th><th>STATUS</th></tr></thead>
+      <tbody>{% for row in rows %}
+        <tr><td>{{ row.week_label }}</td><td>{{ row.work_date }}</td><td>{{ row.week_start }}</td><td>{{ '%.2f'|format(row.bills_processed) }}</td>
+        <td>{{ '%.2f'|format(row.manhours) }}</td><td>{{ '%.2f'|format(row.ot_hours) }}</td>
+        <td>{{ '%.2f'|format(row.manhours + row.ot_hours) }}</td>
+        <td><strong>{{ '%.2f'|format(row.speed) }}</strong></td><td>{{ '%.2f'|format(row.target_speed) }}</td>
+        <td>{% if row.speed >= row.target_speed %}<span class="status-good">On Target</span>{% else %}<span class="status-warning">Below Target</span>{% endif %}</td></tr>
+      {% else %}<tr><td colspan="10"><div class="empty-state"><strong>No Speed records for this month</strong><span>Your Supervisor's uploaded records will appear here.</span></div></td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

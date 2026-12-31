@@ -1,5 +1,5 @@
 import os
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 import json
 import re
 import secrets
@@ -22,6 +22,7 @@ DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
 engine = None
 PENDING_IMPORTS = {}
+PENDING_SPEED_IMPORTS = {}
 if DATABASE_URL:
     # Neon supplies postgres:// or postgresql:// URLs. SQLAlchemy uses psycopg 3.
     if DATABASE_URL.startswith("postgres://"):
@@ -122,17 +123,217 @@ def enforce_login():
             exists = conn.execute(text("SELECT EXISTS(SELECT 1 FROM app_users)")).scalar_one()
         return redirect(url_for("login" if exists else "setup", next=request.path))
     g.user = user
-    if user["role"] == "biller" and request.endpoint not in ("dashboard", "my_error_records", "my_daily_accuracy", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
+    if user["role"] == "biller" and request.endpoint not in ("dashboard", "my_error_records", "my_daily_accuracy", "my_speed", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
         return redirect(url_for("my_error_records"))
-    if user["role"] == "supervisor" and request.endpoint not in ("dashboard", "running_accuracy", "accuracy_trends", "upload_speed", "supervisor_daily_accuracy", "below_target_billers", "announcements", "edit_announcement", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
+    if user["role"] == "supervisor" and request.endpoint not in ("dashboard", "running_accuracy", "accuracy_trends", "upload_speed", "confirm_speed_upload", "download_speed_template", "supervisor_daily_accuracy", "below_target_billers", "announcements", "edit_announcement", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
         return redirect(url_for("dashboard"))
 
 
-@app.get("/supervisor/upload-speed")
+@app.route("/supervisor/upload-speed", methods=["GET", "POST"])
 def upload_speed():
     if not getattr(g, "user", None) or g.user["role"] != "supervisor":
         abort(403)
-    return render_template("upload_speed.html", db_status="Connected")
+    projects = get_accessible_projects(g.user)
+    if len(projects) != 1:
+        abort(403)
+    project = projects[0]
+    preview = None
+    preview_count = 0
+    filename = None
+    if engine:
+        with engine.begin() as conn:
+            ensure_speed_table(conn)
+    if request.method == "POST":
+        upload = request.files.get("workbook")
+        if not upload or not upload.filename:
+            flash("Choose a Speed workbook first.", "error")
+        elif not upload.filename.lower().endswith((".xlsx", ".ods")):
+            flash("Only .xlsx and .ods files are supported.", "error")
+        else:
+            try:
+                rows = parse_speed_workbook(upload)
+                with engine.begin() as conn:
+                    ensure_auth_tables(conn)
+                    biller_accounts = conn.execute(text("""
+                        SELECT u.id, u.biller_username, u.assigned_site
+                        FROM app_users u
+                        JOIN user_project_assignments a ON a.user_id=u.id
+                        WHERE u.role='biller' AND u.is_active=TRUE AND a.project_id=:project_id
+                    """), {"project_id": project["id"]}).mappings().all()
+                lookup = {}
+                for account in biller_accounts:
+                    key = str(account["biller_username"] or "").strip().casefold()
+                    if key:
+                        lookup.setdefault(key, []).append(account)
+                for row in rows:
+                    matches = lookup.get(row["user"].strip().casefold(), [])
+                    if not matches:
+                        raise ValueError(f"Row {row['row_number']}: USER '{row['user']}' is not an active biller assigned to {project['name']}.")
+                    if len(matches) > 1:
+                        raise ValueError(f"Row {row['row_number']}: USER '{row['user']}' matches multiple biller accounts. Please make the username unique for this project.")
+                    row["user_id"] = matches[0]["id"]
+                    row["biller_username"] = matches[0]["biller_username"]
+                    row["site"] = matches[0]["assigned_site"]
+                    row["project_id"] = project["id"]
+                week_targets = {}
+                for row in rows:
+                    key = row["week_start"]
+                    existing = week_targets.get(key)
+                    if existing is not None and abs(existing - row["target_speed"]) > 0.0001:
+                        raise ValueError(f"Different Target Speed values were found in the same week starting {key}. Use one target per week.")
+                    week_targets[key] = row["target_speed"]
+                for old_token, old_pending in list(PENDING_SPEED_IMPORTS.items()):
+                    if old_pending.get("user_id") == g.user["id"]:
+                        PENDING_SPEED_IMPORTS.pop(old_token, None)
+                token = secrets.token_urlsafe(24)
+                PENDING_SPEED_IMPORTS[token] = {
+                    "rows": rows, "filename": upload.filename[:255],
+                    "project_id": project["id"], "project_name": project["name"],
+                    "user_id": g.user["id"]
+                }
+                session["speed_preview_token"] = token
+                flash(f"Validated {len(rows)} Speed record(s) for {project['name']}. Review before importing.", "success")
+            except Exception as exc:
+                flash(str(exc), "error")
+    token = session.get("speed_preview_token")
+    pending = PENDING_SPEED_IMPORTS.get(token) if token else None
+    if pending and pending.get("user_id") == g.user["id"] and pending.get("project_id") == project["id"]:
+        preview = pending["rows"][:30]
+        preview_count = len(pending["rows"])
+        filename = pending["filename"]
+    with engine.begin() as conn:
+        recent = conn.execute(text("""
+            SELECT work_date, week_start, week_label, biller_username, site, bills_processed, manhours, ot_hours,
+                   speed, target_speed
+            FROM biller_speed_records
+            WHERE project_id=:project_id
+            ORDER BY work_date DESC, biller_username
+            LIMIT 100
+        """), {"project_id": project["id"]}).mappings().all()
+    return render_template("upload_speed.html", db_status="Connected", project=project,
+        preview=preview, preview_count=preview_count, filename=filename, recent=recent)
+
+
+@app.post("/supervisor/upload-speed/confirm")
+def confirm_speed_upload():
+    if g.user["role"] != "supervisor":
+        abort(403)
+    token = session.get("speed_preview_token")
+    pending = PENDING_SPEED_IMPORTS.get(token) if token else None
+    if not pending or pending.get("user_id") != g.user["id"] or not project_is_accessible(pending.get("project_id")):
+        flash("Preview expired. Please upload the workbook again.", "error")
+        return redirect(url_for("upload_speed"))
+    try:
+        with engine.begin() as conn:
+            ensure_speed_table(conn)
+            weekly_targets = {}
+            for row in pending["rows"]:
+                weekly_targets.setdefault(row["week_start"], row["target_speed"])
+            for week_start, target_speed in weekly_targets.items():
+                stored_targets = conn.execute(text("""
+                    SELECT DISTINCT target_speed FROM biller_speed_records
+                    WHERE project_id=:project_id AND week_start=:week_start
+                """), {"project_id": pending["project_id"], "week_start": week_start}).scalars().all()
+                if any(abs(float(existing) - float(target_speed)) > 0.0001 for existing in stored_targets):
+                    raise ValueError(f"Target Speed for the week starting {week_start} is already set to a different value. Keep one target per week.")
+            for row in pending["rows"]:
+                conn.execute(text("""
+                    INSERT INTO biller_speed_records
+                      (project_id, user_id, biller_username, site, work_date, week_start, week_label,
+                       bills_processed, manhours, ot_hours, speed, target_speed, source_file, imported_by)
+                    VALUES
+                      (:project_id, :user_id, :biller_username, :site, :work_date, :week_start, :week_label,
+                       :bills_processed, :manhours, :ot_hours, :speed, :target_speed, :source_file, :imported_by)
+                    ON CONFLICT (project_id, user_id, work_date)
+                    DO UPDATE SET biller_username=EXCLUDED.biller_username, site=EXCLUDED.site,
+                      week_start=EXCLUDED.week_start, week_label=EXCLUDED.week_label,
+                      bills_processed=EXCLUDED.bills_processed,
+                      manhours=EXCLUDED.manhours, ot_hours=EXCLUDED.ot_hours, speed=EXCLUDED.speed,
+                      target_speed=EXCLUDED.target_speed, source_file=EXCLUDED.source_file,
+                      imported_by=EXCLUDED.imported_by, imported_at=NOW()
+                """), {**row, "source_file": pending["filename"], "imported_by": g.user["id"]})
+        PENDING_SPEED_IMPORTS.pop(token, None)
+        session.pop("speed_preview_token", None)
+        flash(f"Successfully imported {len(pending['rows'])} Speed record(s). Existing Accuracy records were not changed.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+    except SQLAlchemyError:
+        flash("Speed import failed. No partial changes were committed.", "error")
+    return redirect(url_for("upload_speed"))
+
+
+@app.get("/supervisor/upload-speed/template")
+def download_speed_template():
+    if g.user["role"] != "supervisor":
+        abort(403)
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    from openpyxl.utils import get_column_letter
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Speed Upload"
+    headers = ["WEEK", "DATE", "USER", "BILLS PROCESSED", "MANHOURS", "OT HRS", "TARGET SPEED"]
+    ws.append(headers)
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = "A1:G1"
+    for cell in ws[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="243B63")
+        cell.alignment = Alignment(horizontal="center")
+    widths = [14, 16, 24, 20, 16, 14, 16]
+    for idx, width in enumerate(widths, 1):
+        ws.column_dimensions[get_column_letter(idx)].width = width
+    notes = wb.create_sheet("Instructions")
+    notes.append(["SPEED UPLOAD INSTRUCTIONS"])
+    notes.append(["WEEK", "Week label such as Week 1 or Week 2. The system groups dates into Monday–Sunday weeks."])
+    notes.append(["DATE", "Work date for the biller record."])
+    notes.append(["USER", "Must exactly match the biller's USERNAME in Account Management."])
+    notes.append(["BILLS PROCESSED", "Number of bills processed for the date."])
+    notes.append(["MANHOURS", "Regular manhours for the date."])
+    notes.append(["OT HRS", "Overtime hours for the date (enter 0 when none)."])
+    notes.append(["TARGET SPEED", "One target speed per Monday–Sunday week; repeat it on each row in that week."])
+    notes.append(["FORMULA", "Speed = Bills Processed / (Manhours + OT Hrs)."])
+    notes.append(["EXAMPLE", "181 / (7.99 + 1) = 20.13"])
+    output = BytesIO()
+    wb.save(output)
+    output.seek(0)
+    return send_file(output, as_attachment=True, download_name="Supervisor_Speed_Upload_Template.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.get("/my-speed")
+def my_speed():
+    if g.user["role"] != "biller":
+        abort(403)
+    selected_month = (request.args.get("month") or date.today().strftime("%Y-%m")).strip()
+    try:
+        month_start = date.fromisoformat(selected_month + "-01")
+    except ValueError:
+        month_start = date.today().replace(day=1)
+        selected_month = month_start.strftime("%Y-%m")
+    month_end = date(month_start.year + (1 if month_start.month == 12 else 0),
+                     1 if month_start.month == 12 else month_start.month + 1, 1)
+    rows, summary = [], {"bills": 0, "hours": 0.0, "speed": None}
+    if engine:
+        with engine.begin() as conn:
+            ensure_speed_table(conn)
+            rows = conn.execute(text("""
+                SELECT work_date, week_start, week_label, bills_processed, manhours, ot_hours,
+                       speed, target_speed, site
+                FROM biller_speed_records
+                WHERE user_id=:user_id AND work_date >= :month_start AND work_date < :month_end
+                ORDER BY work_date DESC
+            """), {"user_id": g.user["id"], "month_start": month_start, "month_end": month_end}).mappings().all()
+            totals = conn.execute(text("""
+                SELECT COALESCE(SUM(bills_processed),0) AS bills,
+                       COALESCE(SUM(manhours + ot_hours),0) AS hours
+                FROM biller_speed_records
+                WHERE user_id=:user_id AND work_date >= :month_start AND work_date < :month_end
+            """), {"user_id": g.user["id"], "month_start": month_start, "month_end": month_end}).mappings().one()
+            summary = {"bills": int(totals["bills"]), "hours": float(totals["hours"]),
+                       "speed": (float(totals["bills"]) / float(totals["hours"])) if totals["hours"] else None}
+    return render_template("my_speed.html", rows=rows, summary=summary, month=selected_month,
+                           db_status="Connected" if engine else "Not configured")
 
 
 @app.context_processor
@@ -2131,6 +2332,38 @@ def accuracy_per_field():
         db_status=db_status,
     )
 
+# Speed records are stored separately from Accuracy imports and history.
+# This additive table never modifies existing accuracy data.
+def ensure_speed_table(conn):
+    ensure_auth_tables(conn)
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS biller_speed_records (
+            id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT NOT NULL REFERENCES projects(id),
+            user_id BIGINT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+            biller_username VARCHAR(120) NOT NULL,
+            site VARCHAR(20),
+            work_date DATE NOT NULL,
+            week_start DATE NOT NULL,
+            week_label VARCHAR(40) NOT NULL DEFAULT '',
+            bills_processed NUMERIC(14,2) NOT NULL,
+            manhours NUMERIC(10,2) NOT NULL,
+            ot_hours NUMERIC(10,2) NOT NULL DEFAULT 0,
+            speed NUMERIC(12,4) NOT NULL,
+            target_speed NUMERIC(12,4) NOT NULL,
+            source_file VARCHAR(255) NOT NULL,
+            imported_by BIGINT REFERENCES app_users(id),
+            imported_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            CONSTRAINT uq_biller_speed_project_user_date UNIQUE (project_id, user_id, work_date)
+        )
+    """))
+    conn.execute(text("ALTER TABLE biller_speed_records ADD COLUMN IF NOT EXISTS week_label VARCHAR(40) NOT NULL DEFAULT ''"))
+    conn.execute(text("""
+        CREATE INDEX IF NOT EXISTS idx_biller_speed_project_week
+        ON biller_speed_records(project_id, week_start, site)
+    """))
+
+
 # Daily source imports are stored independently for INTERNAL and EXTERNAL.
 # This additive table does not alter or delete existing monthly/history tables.
 def ensure_daily_table(conn):
@@ -2286,6 +2519,105 @@ def parse_work_date(value):
         except ValueError:
             continue
     raise ValueError(f"Unrecognized DATE: {raw}")
+
+
+def parse_speed_workbook(file_storage):
+    filename = (file_storage.filename or "").lower()
+    raw = file_storage.read()
+    if filename.endswith(".xlsx"):
+        from openpyxl import load_workbook
+        wb = load_workbook(BytesIO(raw), read_only=True, data_only=True)
+        tables = [(ws.title, list(ws.iter_rows(values_only=True))) for ws in wb.worksheets]
+        wb.close()
+    elif filename.endswith(".ods"):
+        tables = read_ods_stream(raw)
+    else:
+        raise ValueError("Only .xlsx and .ods files are supported.")
+    required = {
+        "week": {"week", "weeknumber"},
+        "date": {"date"},
+        "user": {"user", "username"},
+        "bills_processed": {"billsprocessed"},
+        "manhours": {"manhours", "manhour"},
+        "ot_hours": {"othrs", "othours", "overtimehours"},
+        "target_speed": {"targetspeed"},
+    }
+    best = None
+    for sheet_name, table_rows in tables:
+        for row_index, candidate in enumerate(table_rows[:30]):
+            found = {normalized_header(value) for value in (candidate or [])}
+            score = sum(bool(aliases & found) for aliases in required.values())
+            if best is None or score > best["score"]:
+                best = {"score": score, "rows": table_rows, "header_index": row_index}
+            if score == len(required):
+                break
+    if not best or best["score"] != len(required):
+        missing = [label.upper().replace("_", " ") for label, aliases in required.items()
+                   if not any(aliases & {normalized_header(v) for v in (best["rows"][best["header_index"]] or [])})] if best else list(required)
+        raise ValueError("Speed workbook is missing required column(s): " + ", ".join(missing))
+    headers = best["rows"][best["header_index"]]
+    positions = {}
+    for index, heading in enumerate(headers):
+        key = normalized_header(heading)
+        if key and key not in positions:
+            positions[key] = index
+    def find(aliases):
+        return next((positions[key] for key in aliases if key in positions), None)
+    indexes = {name: find(aliases) for name, aliases in required.items()}
+    def at(row, index):
+        return row[index] if index is not None and index < len(row) else None
+    def numeric(value, label):
+        if value is None or str(value).strip() == "":
+            raise ValueError(f"{label} is required")
+        try:
+            number = float(str(value).replace(",", "").strip())
+        except (TypeError, ValueError):
+            raise ValueError(f"{label} must be numeric")
+        if number < 0:
+            raise ValueError(f"{label} cannot be negative")
+        return number
+    parsed, errors, seen = [], [], set()
+    for row_no, row in enumerate(best["rows"][best["header_index"] + 1:], start=best["header_index"] + 2):
+        if not row or all(v is None or str(v).strip() == "" for v in row):
+            continue
+        try:
+            user = str(at(row, indexes["user"]) or "").strip()
+            if not user:
+                raise ValueError("USER is required")
+            week_label = str(at(row, indexes["week"]) or "").strip()
+            if not week_label:
+                raise ValueError("WEEK is required")
+            work_date = date.fromisoformat(parse_work_date(at(row, indexes["date"])))
+            bills = numeric(at(row, indexes["bills_processed"]), "BILLS PROCESSED")
+            manhours = numeric(at(row, indexes["manhours"]), "MANHOURS")
+            ot_hours = numeric(at(row, indexes["ot_hours"]), "OT HRS")
+            target = numeric(at(row, indexes["target_speed"]), "TARGET SPEED")
+            total_hours = manhours + ot_hours
+            if total_hours <= 0:
+                raise ValueError("MANHOURS + OT HRS must be greater than zero")
+            if target <= 0:
+                raise ValueError("TARGET SPEED must be greater than zero")
+            week_start = work_date - timedelta(days=work_date.weekday())
+            unique = (work_date.isoformat(), user.casefold())
+            if unique in seen:
+                raise ValueError(f"Duplicate USER and DATE in workbook: {user}, {work_date.isoformat()}")
+            seen.add(unique)
+            parsed.append({
+                "user": user, "week_label": week_label[:40], "work_date": work_date.isoformat(),
+                "week_start": week_start.isoformat(), "bills_processed": bills,
+                "manhours": manhours, "ot_hours": ot_hours,
+                "speed": bills / total_hours, "target_speed": target,
+                "row_number": row_no,
+            })
+        except (ValueError, TypeError) as exc:
+            errors.append(f"Row {row_no}: {exc}")
+    if errors:
+        raise ValueError(" | ".join(errors[:10]))
+    if not parsed:
+        raise ValueError("No Speed data rows found below the headers")
+    if len(parsed) > 10000:
+        raise ValueError("Maximum 10,000 Speed rows per upload")
+    return parsed
 
 
 def parse_number(value, label, non_numeric_as_blank=False):

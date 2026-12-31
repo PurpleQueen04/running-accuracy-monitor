@@ -3,18 +3,63 @@
 {% block content %}
 <section class="page-heading">
   <div>
-    <div class="eyebrow">SUPERVISOR WORKSPACE</div>
+    <div class="eyebrow">SUPERVISOR WORKSPACE · {{ project.name }}</div>
     <h1>Upload Speed</h1>
-    <p>Upload weekly speed records for billers assigned to your project.</p>
+    <p>Import daily biller speed records and weekly targets for your assigned project.</p>
   </div>
+  <a class="secondary-button" href="{{ url_for('download_speed_template') }}">Download Excel Template</a>
 </section>
-<section class="panel account-panel">
+
+<section class="panel account-panel" style="margin-bottom:18px">
   <div class="panel-heading">
-    <div>
-      <h2>Speed Workbook Upload</h2>
-      <p>The upload page is ready. Workbook validation and import processing will be enabled in the next Speed module update.</p>
-    </div>
+    <div><h2>Speed Workbook Upload</h2><p>Supported formats: .xlsx and .ods. USER must match the biller's username in Account Management.</p></div>
   </div>
-  <div class="empty-state">Speed workbook upload is not enabled yet. No records can be imported from this page at this time.</div>
+  <form method="post" enctype="multipart/form-data" class="announcement-form">
+    <label class="wide">SPEED WORKBOOK
+      <input type="file" name="workbook" accept=".xlsx,.ods" required>
+    </label>
+    <div class="wide" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <button type="submit" class="primary-button">Validate Workbook</button>
+      <span class="muted">Speed is calculated automatically: Bills Processed ÷ (Manhours + OT Hrs).</span>
+    </div>
+  </form>
+</section>
+
+{% if preview %}
+<section class="panel" style="margin-bottom:18px">
+  <div class="panel-heading">
+    <div><h2>Review Import</h2><p>{{ filename }} · {{ preview_count }} validated record(s). Showing up to 30 rows.</p></div>
+    <form method="post" action="{{ url_for('confirm_speed_upload') }}">
+      <button class="primary-button" type="submit">Confirm Import</button>
+    </form>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>WEEK</th><th>DATE</th><th>USER</th><th>SITE</th><th>BILLS PROCESSED</th><th>MANHOURS</th><th>OT HRS</th><th>SPEED</th><th>TARGET</th></tr></thead>
+      <tbody>{% for row in preview %}
+        <tr><td>{{ row.week_label }}</td><td>{{ row.work_date }}</td><td>{{ row.user }}</td><td>{{ row.site }}</td>
+        <td>{{ '%.2f'|format(row.bills_processed) }}</td><td>{{ '%.2f'|format(row.manhours) }}</td>
+        <td>{{ '%.2f'|format(row.ot_hours) }}</td><td><strong>{{ '%.2f'|format(row.speed) }}</strong></td>
+        <td>{{ '%.2f'|format(row.target_speed) }}</td></tr>
+      {% endfor %}</tbody>
+    </table>
+  </div>
+  <p class="muted" style="margin-top:10px">Enter Week labels such as Week 1 or Week 2. The system groups dates into Monday–Sunday weeks and requires one Target Speed for each week.</p>
+</section>
+{% endif %}
+
+<section class="panel">
+  <div class="panel-heading"><div><h2>Recently Imported Speed Records</h2><p>{{ project.name }} · Latest 100 records</p></div></div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>WEEK</th><th>DATE</th><th>USER</th><th>SITE</th><th>BILLS</th><th>HOURS</th><th>SPEED</th><th>TARGET</th><th>STATUS</th></tr></thead>
+      <tbody>{% for row in recent %}
+        <tr><td>{{ row.week_label }}</td><td>{{ row.work_date }}</td><td>{{ row.biller_username }}</td><td>{{ row.site or '—' }}</td>
+        <td>{{ '%.2f'|format(row.bills_processed) }}</td><td>{{ '%.2f'|format(row.manhours + row.ot_hours) }}</td>
+        <td><strong>{{ '%.2f'|format(row.speed) }}</strong></td><td>{{ '%.2f'|format(row.target_speed) }}</td>
+        <td>{% if row.speed >= row.target_speed %}<span class="status-good">On Target</span>{% else %}<span class="status-warning">Below Target</span>{% endif %}</td></tr>
+      {% else %}<tr><td colspan="9"><div class="empty-state"><strong>No Speed records yet</strong><span>Upload a workbook to get started.</span></div></td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
 </section>
 {% endblock %}
