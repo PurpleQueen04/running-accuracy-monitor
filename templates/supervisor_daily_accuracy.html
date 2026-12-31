@@ -47,26 +47,65 @@
 
   {% if project.chart_series %}
   <section class="panel daily-chart-panel">
-    <div class="panel-heading"><div><h2>Daily Accuracy Trend</h2><p>Daily imported values · {{ month }}</p></div><span class="subtle-tag">DAILY TREND</span></div>
+    {% set default_metric = namespace(index=0) %}
+    {% for series in project.chart_series %}
+      {% if 'WOC' in series.label|upper and 'PROJECTED' not in series.label|upper %}{% set default_metric.index = loop.index0 %}{% endif %}
+    {% endfor %}
+    <div class="panel-heading">
+      <div><h2>Daily Accuracy Trend</h2><p>Daily imported values · {{ month }}</p></div>
+      <label class="trend-metric-filter">ACCURACY TYPE
+        <select class="daily-accuracy-metric" aria-label="Select accuracy metric">
+          {% for series in project.chart_series %}
+          <option value="{{ loop.index0 }}" {% if loop.index0 == default_metric.index %}selected{% endif %}>{{ series.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
     <div class="daily-chart-wrap">
-      <svg viewBox="0 0 900 330" role="img" aria-label="Daily Internal and External accuracy trend">
+      <svg viewBox="0 0 900 330" role="img" aria-label="Daily accuracy trend for the selected metric">
         {% for tick in [100,90,80,70,60,50] %}
           <line x1="62" x2="850" y1="{{ 250 - ((tick - 50) * 4) }}" y2="{{ 250 - ((tick - 50) * 4) }}" stroke="#e7ebf0" stroke-width="1"/>
           <text x="50" y="{{ 254 - ((tick - 50) * 4) }}" text-anchor="end" fill="#8792a1" font-size="12">{{ '%.0f'|format(tick) }}%</text>
         {% endfor %}
         {% for series in project.chart_series %}
-          <polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-          {% for point in series.point_details %}
-            <circle cx="{{ point.x }}" cy="{{ point.y }}" r="3.5" fill="{{ series.color }}" stroke="#fff" stroke-width="1.5"/>
-            <text x="{{ point.x }}" y="{{ point.y|float - 10 - loop.index0 * 0 }}" text-anchor="middle" fill="{{ series.color }}" font-size="10" font-weight="700">{{ point.value }}%</text>
-          {% endfor %}
+          <g class="daily-accuracy-series" data-series-index="{{ loop.index0 }}" {% if loop.index0 != default_metric.index %}style="display:none"{% endif %}>
+            <polyline points="{{ series.points }}" fill="none" stroke="{{ series.color }}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+            {% for point in series.point_details %}
+              <circle cx="{{ point.x }}" cy="{{ point.y }}" r="3.5" fill="{{ series.color }}" stroke="#fff" stroke-width="1.5"/>
+              <text x="{{ point.x }}" y="{{ point.y|float - 10 }}" text-anchor="middle" fill="{{ series.color }}" font-size="10" font-weight="700">{{ point.value }}%</text>
+              <title>{{ series.label }} · {{ point.date_label }} · {{ point.value }}%</title>
+            {% endfor %}
+          </g>
         {% endfor %}
         {% for row in project.rows %}
           <text x="{{ 60 + loop.index0 * (780 / (project.rows|length - 1 if project.rows|length > 1 else 1)) }}" y="282" text-anchor="end" transform="rotate(-38 {{ 60 + loop.index0 * (780 / (project.rows|length - 1 if project.rows|length > 1 else 1)) }} 282)" fill="#8993a0" font-size="10">{{ row.date.strftime('%b %d') }}</text>
         {% endfor %}
       </svg>
     </div>
-    <div class="trend-legend">{% for series in project.chart_series %}<span><i style="background:{{ series.color }}"></i>{{ series.label }}</span>{% endfor %}</div>
+    <div class="trend-legend daily-accuracy-legend">
+      {% for series in project.chart_series %}
+        <span class="daily-accuracy-legend-item" data-series-index="{{ loop.index0 }}" {% if loop.index0 != default_metric.index %}style="display:none"{% endif %}><i style="background:{{ series.color }}"></i>{{ series.label }}</span>
+      {% endfor %}
+    </div>
+    <script>
+      (function () {
+        const panel = document.currentScript.closest('.daily-chart-panel');
+        if (!panel) return;
+        const selector = panel.querySelector('.daily-accuracy-metric');
+        if (!selector) return;
+        const groups = panel.querySelectorAll('.daily-accuracy-series');
+        const legendItems = panel.querySelectorAll('.daily-accuracy-legend-item');
+        selector.addEventListener('change', function () {
+          const selected = this.value;
+          groups.forEach(function (group) {
+            group.style.display = group.dataset.seriesIndex === selected ? '' : 'none';
+          });
+          legendItems.forEach(function (item) {
+            item.style.display = item.dataset.seriesIndex === selected ? 'inline-flex' : 'none';
+          });
+        });
+      })();
+    </script>
   </section>
   {% endif %}
 
