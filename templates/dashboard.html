@@ -84,10 +84,11 @@
             {% set value = marker.value|float %}
             {% set safe_value = [50, [100, value]|min]|max %}
             {% set bar_y = 245 - (safe_value - 50) * 3.94 %}
-            <rect x="{{ marker.x|float + offset - bar_width / 2 }}" y="{{ bar_y }}" width="{{ bar_width - 1 }}" height="{{ 245 - bar_y }}" rx="2" fill="{{ series.color }}" opacity="0.92">
+            {% set site_offset = (-bar_width / 2) if series.site == 'Leyte' else (bar_width / 2) if series.site == 'Manila' else 0 %}
+            <rect x="{{ marker.x|float + site_offset - bar_width / 2 }}" y="{{ bar_y }}" width="{{ bar_width - 1 }}" height="{{ 245 - bar_y }}" rx="2" fill="{{ series.color }}" opacity="0.92">
               <title>{{ series.label }} · {{ marker.title }}</title>
             </rect>
-            <text x="{{ marker.x|float + offset }}" y="{{ [55, bar_y - 5]|max }}" text-anchor="middle" fill="{{ series.color }}" font-size="8.5" font-weight="700" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round" paint-order="stroke" pointer-events="none">{{ marker.value }}%</text>
+            <text x="{{ marker.x|float + site_offset }}" y="{{ [55, bar_y - 5]|max }}" text-anchor="middle" fill="{{ series.color }}" font-size="8.5" font-weight="700" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round" paint-order="stroke" pointer-events="none">{{ marker.value }}%</text>
           {% endfor %}
           </g>
         {% endfor %}
