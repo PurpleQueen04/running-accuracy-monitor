@@ -175,6 +175,42 @@ def upload_speed():
                     row["biller_username"] = matches[0]["biller_username"]
                     row["site"] = matches[0]["assigned_site"]
                     row["project_id"] = project["id"]
+                    with engine.begin() as conn:
+                        ensure_daily_table(conn)
+                        los_week = conn.execute(text("""
+                            SELECT item.value
+                            FROM daily_biller_accuracy d
+                            CROSS JOIN LATERAL jsonb_each_text(COALESCE(d.source_details, '{}'::jsonb)) AS item(key, value)
+                            WHERE d.project_id=:project_id AND d.source_type='EXTERNAL'
+                              AND d.work_date=:work_date
+                              AND lower(trim(d.biller_name))=lower(trim(:biller_username))
+                              AND d.site=:site
+                              AND regexp_replace(lower(item.key), '[^a-z0-9]', '', 'g')='loswk'
+                            ORDER BY d.imported_at DESC
+                            LIMIT 1
+                        """), {
+                            "project_id": project["id"], "work_date": row["work_date"],
+                            "biller_username": row["biller_username"], "site": row["site"]
+                        }).scalar_one_or_none()
+                    if los_week is None or not str(los_week).strip():
+                        raise ValueError(
+                            f"Row {row['row_number']}: No matching External LOS (wk) found for "
+                            f"{row['user']} on {row['work_date']} ({row['site']}). "
+                            "Import the matching External file first."
+                        )
+                    week_match = re.search(r"(\d+)", str(los_week).strip())
+                    if not week_match or int(week_match.group(1)) < 1:
+                        raise ValueError(
+                            f"Row {row['row_number']}: Invalid LOS (wk) value '{los_week}' "
+                            f"for {row['user']} on {row['work_date']}."
+                        )
+                    week_number = int(week_match.group(1))
+                    targets = {1:3.39, 2:3.75, 3:4.15, 4:5.36, 5:6.87, 6:8.31, 7:9.48, 8:10.32, 9:11.28, 10:12.02, 11:13.24, 12:14.58, 13:15.91, 14:16.67, 15:17.08, 16:17.72, 17:18.43, 18:19.19, 19:19.46, 20:19.63, 21:19.79, 22:19.96, 23:20.12}
+                    target = targets.get(week_number, 20.23 if week_number >= 24 else None)
+                    if target is None:
+                        raise ValueError(f"Row {row['row_number']}: LOS (wk) must be 1 or higher.")
+                    row["week_label"] = f"Week {week_number}"
+                    row["target_speed"] = target
                 for old_token, old_pending in list(PENDING_SPEED_IMPORTS.items()):
                     if old_pending.get("user_id") == g.user["id"]:
                         PENDING_SPEED_IMPORTS.pop(old_token, None)
@@ -255,23 +291,23 @@ def download_speed_template():
     wb = Workbook()
     ws = wb.active
     ws.title = "Speed Upload"
-    headers = ["WEEK", "DATE", "USER", "BILLS PROCESSED", "MANHOURS", "OT HRS", "SPEED"]
+    headers = ["DATE", "USER", "BILLS PROCESSED", "MANHOURS", "OT HRS", "SPEED"]
     ws.append(headers)
     ws.freeze_panes = "A2"
-    ws.auto_filter.ref = "A1:G1"
-    ws.append(["Week 1", "12/01/2026", "sample_user", 181, 7.99, 1, "=D2/(E2+F2)"])
-    ws["G2"].number_format = "0.00"
+    ws.auto_filter.ref = "A1:F1"
+    ws.append(["12/01/2026", "sample_user", 181, 7.99, 1, "=C2/(D2+E2)"])
+    ws["F2"].number_format = "0.00"
     for cell in ws[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="243B63")
         cell.alignment = Alignment(horizontal="center")
-    widths = [14, 16, 24, 20, 16, 14, 16]
+    widths = [16, 24, 20, 16, 14, 16]
     for idx, width in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(idx)].width = width
     notes = wb.create_sheet("Instructions")
     notes.append(["SPEED UPLOAD INSTRUCTIONS"])
-    notes.append(["WEEK", "Week label such as Week 1 or Week 2. The system groups dates into Monday–Sunday weeks."])
-    notes.append(["DATE", "Work date for the biller record."])
+    notes.append(["DATE", "Work date for the biller record. The system finds the matching External record by project, USER, date, and site, then reads LOS (wk)."])
+    notes.append(["WEEK", "Not entered in this upload. Automatically taken from LOS (wk) in the matching External file."])
     notes.append(["USER", "Must exactly match the biller's USERNAME in Account Management."])
     notes.append(["BILLS PROCESSED", "Number of bills processed for the date."])
     notes.append(["MANHOURS", "Regular manhours for the date."])
@@ -2521,7 +2557,6 @@ def parse_speed_workbook(file_storage):
     else:
         raise ValueError("Only .xlsx and .ods files are supported.")
     required = {
-        "week": {"week", "weeknumber"},
         "date": {"date"},
         "user": {"user", "username"},
         "bills_processed": {"billsprocessed"},
@@ -2570,37 +2605,25 @@ def parse_speed_workbook(file_storage):
             user = str(at(row, indexes["user"]) or "").strip()
             if not user:
                 raise ValueError("USER is required")
-            week_label = str(at(row, indexes["week"]) or "").strip()
-            if not week_label:
-                raise ValueError("WEEK is required")
             work_date = date.fromisoformat(parse_work_date(at(row, indexes["date"])))
             bills = numeric(at(row, indexes["bills_processed"]), "BILLS PROCESSED")
             manhours = numeric(at(row, indexes["manhours"]), "MANHOURS")
             ot_hours = numeric(at(row, indexes["ot_hours"]), "OT HRS")
-            week_text = week_label.casefold().replace("week", "").strip().lstrip("#")
-            week_match = re.match(r"^(\d+)", week_text)
-            if not week_match:
-                raise ValueError("WEEK must contain a number, e.g. Week 1 or Week 24-onwards")
-            week_number = int(week_match.group(1))
-            targets = {1:3.39, 2:3.75, 3:4.15, 4:5.36, 5:6.87, 6:8.31, 7:9.48, 8:10.32, 9:11.28, 10:12.02, 11:13.24, 12:14.58, 13:15.91, 14:16.67, 15:17.08, 16:17.72, 17:18.43, 18:19.19, 19:19.46, 20:19.63, 21:19.79, 22:19.96, 23:20.12}
-            target = targets.get(week_number, 20.23 if week_number >= 24 else None)
-            if target is None:
-                raise ValueError("WEEK must be 1 or higher")
+            week_start = work_date - timedelta(days=work_date.weekday())
             total_hours = manhours + ot_hours
             if total_hours <= 0:
                 raise ValueError("MANHOURS + OT HRS must be greater than zero")
             if target <= 0:
                 raise ValueError("TARGET SPEED must be greater than zero")
-            week_start = work_date - timedelta(days=work_date.weekday())
             unique = (work_date.isoformat(), user.casefold())
             if unique in seen:
                 raise ValueError(f"Duplicate USER and DATE in workbook: {user}, {work_date.isoformat()}")
             seen.add(unique)
             parsed.append({
-                "user": user, "week_label": week_label[:40], "work_date": work_date.isoformat(),
+                "user": user, "work_date": work_date.isoformat(),
                 "week_start": week_start.isoformat(), "bills_processed": bills,
                 "manhours": manhours, "ot_hours": ot_hours,
-                "speed": bills / total_hours, "target_speed": target,
+                "speed": bills / total_hours,
                 "row_number": row_no,
             })
         except (ValueError, TypeError) as exc:
