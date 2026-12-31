@@ -272,10 +272,12 @@ def download_speed_template():
     wb = Workbook()
     ws = wb.active
     ws.title = "Speed Upload"
-    headers = ["WEEK", "DATE", "USER", "BILLS PROCESSED", "MANHOURS", "OT HRS", "TARGET SPEED"]
+    headers = ["WEEK", "DATE", "USER", "BILLS PROCESSED", "MANHOURS", "OT HRS", "SPEED"]
     ws.append(headers)
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = "A1:G1"
+    ws.append(["Week 1", "12/01/2026", "sample_user", 181, 7.99, 1, "=D2/(E2+F2)"])
+    ws["G2"].number_format = "0.00"
     for cell in ws[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="243B63")
@@ -291,7 +293,9 @@ def download_speed_template():
     notes.append(["BILLS PROCESSED", "Number of bills processed for the date."])
     notes.append(["MANHOURS", "Regular manhours for the date."])
     notes.append(["OT HRS", "Overtime hours for the date (enter 0 when none)."])
-    notes.append(["TARGET SPEED", "One target speed per Monday–Sunday week; repeat it on each row in that week."])
+    notes.append(["SPEED", "The system calculates Speed = Bills Processed / (Manhours + OT Hrs)."])
+    notes.append(["WEEKLY TARGET", "Target Speed is assigned automatically from the Week number; do not enter a target column."])
+    notes.append(["TARGET PROGRESSION", "1=3.39; 2=3.75; 3=4.15; 4=5.36; 5=6.87; 6=8.31; 7=9.48; 8=10.32; 9=11.28; 10=12.02; 11=13.24; 12=14.58; 13=15.91; 14=16.67; 15=17.08; 16=17.72; 17=18.43; 18=19.19; 19=19.46; 20=19.63; 21=19.79; 22=19.96; 23=20.12; 24 onwards=20.23."])
     notes.append(["FORMULA", "Speed = Bills Processed / (Manhours + OT Hrs)."])
     notes.append(["EXAMPLE", "181 / (7.99 + 1) = 20.13"])
     output = BytesIO()
@@ -2540,7 +2544,6 @@ def parse_speed_workbook(file_storage):
         "bills_processed": {"billsprocessed"},
         "manhours": {"manhours", "manhour"},
         "ot_hours": {"othrs", "othours", "overtimehours"},
-        "target_speed": {"targetspeed"},
     }
     best = None
     for sheet_name, table_rows in tables:
@@ -2591,7 +2594,15 @@ def parse_speed_workbook(file_storage):
             bills = numeric(at(row, indexes["bills_processed"]), "BILLS PROCESSED")
             manhours = numeric(at(row, indexes["manhours"]), "MANHOURS")
             ot_hours = numeric(at(row, indexes["ot_hours"]), "OT HRS")
-            target = numeric(at(row, indexes["target_speed"]), "TARGET SPEED")
+            week_text = week_label.casefold().replace("week", "").strip().lstrip("#")
+            week_match = re.match(r"^(\d+)", week_text)
+            if not week_match:
+                raise ValueError("WEEK must contain a number, e.g. Week 1 or Week 24-onwards")
+            week_number = int(week_match.group(1))
+            targets = {1:3.39, 2:3.75, 3:4.15, 4:5.36, 5:6.87, 6:8.31, 7:9.48, 8:10.32, 9:11.28, 10:12.02, 11:13.24, 12:14.58, 13:15.91, 14:16.67, 15:17.08, 16:17.72, 17:18.43, 18:19.19, 19:19.46, 20:19.63, 21:19.79, 22:19.96, 23:20.12}
+            target = targets.get(week_number, 20.23 if week_number >= 24 else None)
+            if target is None:
+                raise ValueError("WEEK must be 1 or higher")
             total_hours = manhours + ot_hours
             if total_hours <= 0:
                 raise ValueError("MANHOURS + OT HRS must be greater than zero")
