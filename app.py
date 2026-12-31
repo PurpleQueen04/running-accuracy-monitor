@@ -153,36 +153,23 @@ def upload_speed():
             try:
                 rows = parse_speed_workbook(upload)
                 with engine.begin() as conn:
-                    ensure_auth_tables(conn)
-                    biller_accounts = conn.execute(text("""
-                        SELECT u.id, u.biller_username
-                        FROM app_users u
-                        JOIN user_project_assignments a ON a.user_id=u.id
-                        WHERE u.role='biller' AND u.is_active=TRUE AND a.project_id=:project_id
-                    """), {"project_id": project["id"]}).mappings().all()
                     ensure_daily_table(conn)
-                lookup = {}
-                for account in biller_accounts:
-                    key = str(account["biller_username"] or "").strip().casefold()
-                    if key:
-                        lookup.setdefault(key, []).append(account)
                 for row in rows:
                     username = row["user"].strip()
-                    matches = lookup.get(username.casefold(), [])
-                    # Account linkage is optional: the USER column is the source of the biller identity.
-                    row["user_id"] = matches[0]["id"] if len(matches) == 1 else None
+                    # Speed records are keyed by the workbook USER value, not by an app account.
+                    row["user_id"] = None
                     row["biller_username"] = username
                     row["project_id"] = project["id"]
                     with engine.begin() as conn:
                         external_matches = conn.execute(text("""
-                            SELECT DISTINCT d.site, item.value AS los_week
+                            SELECT DISTINCT ON (d.site) d.site, item.value AS los_week
                             FROM daily_biller_accuracy d
                             CROSS JOIN LATERAL jsonb_each_text(COALESCE(d.source_details, '{}'::jsonb)) AS item(key, value)
                             WHERE d.project_id=:project_id AND d.source_type='EXTERNAL'
                               AND d.work_date=:work_date
                               AND lower(trim(d.biller_name))=lower(trim(:biller_username))
                               AND regexp_replace(lower(item.key), '[^a-z0-9]', '', 'g')='loswk'
-                            ORDER BY d.site
+                            ORDER BY d.site, d.imported_at DESC
                         """), {
                             "project_id": project["id"], "work_date": row["work_date"],
                             "biller_username": username
@@ -347,7 +334,10 @@ def my_speed():
                 SELECT work_date, week_start, week_label, bills_processed, manhours, ot_hours,
                        speed, target_speed, site
                 FROM biller_speed_records
-                WHERE (user_id=:user_id OR lower(trim(biller_username))=lower(trim(:biller_username))) AND work_date >= :month_start AND work_date < :month_end
+                WHERE lower(trim(biller_username))=lower(trim(:biller_username))
+                  AND work_date >= :month_start AND work_date < :month_end
+                  AND EXISTS (SELECT 1 FROM user_project_assignments a
+                              WHERE a.user_id=:user_id AND a.project_id=biller_speed_records.project_id)
                 ORDER BY work_date DESC
             """), {"user_id": g.user["id"], "biller_username": g.user.get("biller_username") or g.user.get("username"), "month_start": month_start, "month_end": month_end}).mappings().all()
             totals = conn.execute(text("""
