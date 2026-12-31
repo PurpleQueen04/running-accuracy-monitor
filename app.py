@@ -162,45 +162,83 @@ def upload_speed():
                     row["project_id"] = project["id"]
                     with engine.begin() as conn:
                         external_matches = conn.execute(text("""
-                            SELECT DISTINCT ON (d.site) d.site, item.value AS los_week
+                            SELECT d.site, d.work_date, item.value AS los_week
                             FROM daily_biller_accuracy d
                             CROSS JOIN LATERAL jsonb_each_text(COALESCE(d.source_details, '{}'::jsonb)) AS item(key, value)
                             WHERE d.project_id=:project_id AND d.source_type='EXTERNAL'
-                              AND d.work_date=:work_date
+                              AND d.work_date BETWEEN CAST(:work_date AS DATE) - 7
+                                                  AND CAST(:work_date AS DATE) + 7
                               AND lower(trim(d.biller_name))=lower(trim(:biller_username))
                               AND regexp_replace(lower(item.key), '[^a-z0-9]', '', 'g')='loswk'
-                            ORDER BY d.site, d.imported_at DESC
+                            ORDER BY ABS(d.work_date - CAST(:work_date AS DATE)),
+                                     CASE WHEN d.work_date <= CAST(:work_date AS DATE) THEN 0 ELSE 1 END,
+                                     d.imported_at DESC
                         """), {
                             "project_id": project["id"], "work_date": row["work_date"],
                             "biller_username": username
                         }).mappings().all()
-                    sites = {str(item["site"] or "").strip() for item in external_matches}
-                    if not external_matches:
-                        raise ValueError(
-                            f"Row {row['row_number']}: No matching External LOS (wk) found for "
-                            f"{username} on {row['work_date']}. Import the matching External file first."
-                        )
-                    if len(sites) != 1:
-                        raise ValueError(
-                            f"Row {row['row_number']}: Multiple Sites found for {username} on "
-                            f"{row['work_date']} in External records. Please check the source data."
-                        )
-                    row["site"] = next(iter(sites))
-                    if not row["site"]:
-                        raise ValueError(
-                            f"Row {row['row_number']}: No Site found in matching External record for "
-                            f"{username} on {row['work_date']}."
-                        )
-                    los_week = next((item["los_week"] for item in external_matches
-                                     if str(item["site"] or "").strip() == row["site"]), None)
-                    week_match = re.search(r"(\d+)", str(los_week).strip())
-                    if not week_match or int(week_match.group(1)) < 1:
-                        raise ValueError(
-                            f"Row {row['row_number']}: Invalid LOS (wk) value '{los_week}' "
-                            f"for {row['user']} on {row['work_date']}."
-                        )
-                    week_number = int(week_match.group(1))
-                    targets = {1:3.39, 2:3.75, 3:4.15, 4:5.36, 5:6.87, 6:8.31, 7:9.48, 8:10.32, 9:11.28, 10:12.02, 11:13.24, 12:14.58, 13:15.91, 14:16.67, 15:17.08, 16:17.72, 17:18.43, 18:19.19, 19:19.46, 20:19.63, 21:19.79, 22:19.96, 23:20.12}
+                        if not external_matches and (row.get("week_override") or row.get("site_override")):
+                            external_sites = conn.execute(text("""
+                                SELECT DISTINCT site FROM daily_biller_accuracy
+                                WHERE project_id=:project_id AND source_type='EXTERNAL'
+                                  AND lower(trim(biller_name))=lower(trim(:biller_username))
+                                  AND site IS NOT NULL
+                            """), {"project_id": project["id"], "biller_username": username}).scalars().all()
+                        else:
+                            external_sites = []
+                    if external_matches:
+                        requested_date = date.fromisoformat(row["work_date"])
+                        nearest_distance = abs((external_matches[0]["work_date"] - requested_date).days)
+                        nearest_matches = [
+                            item for item in external_matches
+                            if abs((item["work_date"] - requested_date).days) == nearest_distance
+                        ]
+                        nearest_sites = {str(item["site"] or "").strip() for item in nearest_matches}
+                        if len(nearest_sites) > 1 and not row.get("site_override"):
+                            raise ValueError(
+                                f"Row {row['row_number']}: Nearest External records have multiple Sites for "
+                                f"{username}. Add a SITE value to resolve the row."
+                            )
+                        row["site"] = row.get("site_override") or next(iter(nearest_sites), "")
+                        site_matches = [item for item in nearest_matches
+                                        if str(item["site"] or "").strip() == row["site"]]
+                        if not row["site"] or not site_matches:
+                            raise ValueError(
+                                f"Row {row['row_number']}: Could not determine a valid Site for {username}. "
+                                f"Add SITE (Leyte or Manila) to the workbook."
+                            )
+                        nearest_weeks = {str(item["los_week"] or "").strip() for item in site_matches}
+                        if row.get("week_override") is None and len(nearest_weeks) > 1:
+                            raise ValueError(
+                                f"Row {row['row_number']}: Conflicting LOS (wk) values in the nearest External "
+                                f"records for {username}. Add WEEK OVERRIDE after checking the correct week."
+                            )
+                        los_week = site_matches[0]["los_week"]
+                    else:
+                        if row.get("week_override") is None:
+                            raise ValueError(
+                                f"Row {row['row_number']}: No External LOS (wk) found within 7 days of "
+                                f"{row['work_date']} for {username}. Add a verified WEEK OVERRIDE."
+                            )
+                        possible_sites = {str(site or "").strip() for site in external_sites if str(site or "").strip()}
+                        row["site"] = row.get("site_override") or (next(iter(possible_sites)) if len(possible_sites) == 1 else "")
+                        if not row["site"]:
+                            raise ValueError(
+                                f"Row {row['row_number']}: Cannot determine Site for {username}. "
+                                f"Add SITE (Leyte or Manila) together with WEEK OVERRIDE."
+                            )
+                        los_week = None
+                    if row.get("week_override") is not None:
+                        week_number = row["week_override"]
+                    else:
+                        week_match = re.search(r"(\d+)", str(los_week or "").strip())
+                        if not week_match or int(week_match.group(1)) < 1:
+                            raise ValueError(
+                                f"Row {row['row_number']}: Invalid LOS (wk) value '{los_week}' "
+                                f"for {row['user']} on {row['work_date']}."
+                            )
+                        week_number = int(week_match.group(1))
+                    targets = {1:3.39, 2:3.75, 3:4.15, 4:5.36, 5:6.87, 7:9.48, 6:8.31, 8:10.32, 9:11.28, 10:12.02, 11:13.24, 12:14.58, 13:15.91, 14:16.67, 15:17.08, 16:17.72, 17:18.43, 18:19.19, 19:19.46, 20:19.63, 21:19.79, 22:19.96, 23:20.12}
                     target = targets.get(week_number, 20.23 if week_number >= 24 else None)
                     if target is None:
                         raise ValueError(f"Row {row['row_number']}: LOS (wk) must be 1 or higher.")
@@ -292,11 +330,14 @@ def download_speed_template():
     wb = Workbook()
     ws = wb.active
     ws.title = "Speed Upload"
-    headers = ["DATE", "USER", "BILLS PROCESSED", "MANHOURS", "OT HRS"]
+    headers = ["DATE", "USER", "BILLS PROCESSED", "MANHOURS", "OT HRS", "WEEK OVERRIDE", "SITE"]
     ws.append(headers)
     ws.freeze_panes = "A2"
-    ws.auto_filter.ref = "A1:E1"
-    ws.append(["12/01/2026", "sample_user", 181, 7.99, 1])
+    ws.auto_filter.ref = "A1:G1"
+    ws.append(["12/01/2026", "sample_user", 181, 7.99, 1, None, None])
+    from openpyxl.comments import Comment
+    ws["F1"].comment = Comment("Optional: enter a verified week number only when no reliable External LOS (wk) match is available.", "Running Accuracy Monitor")
+    ws["G1"].comment = Comment("Optional: Leyte or Manila. Required with WEEK OVERRIDE only when Site cannot be determined from External records.", "Running Accuracy Monitor")
     for cell in ws[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="243B63")
@@ -2642,6 +2683,10 @@ def parse_speed_workbook(file_storage):
     def find(aliases):
         return next((positions[key] for key in aliases if key in positions), None)
     indexes = {name: find(aliases) for name, aliases in required.items()}
+    optional_indexes = {
+        "week_override": find({"weekoverride", "week"}),
+        "site_override": find({"site"}),
+    }
     def at(row, index):
         return row[index] if index is not None and index < len(row) else None
     def numeric(value, label):
@@ -2688,6 +2733,17 @@ def parse_speed_workbook(file_storage):
             # OT is optional: blank cells mean zero overtime hours.
             ot_value = at(row, indexes["ot_hours"])
             ot_hours = 0.0 if ot_value is None or str(ot_value).strip() == "" else numeric(ot_value, "OT HRS")
+            week_override_value = at(row, optional_indexes["week_override"])
+            week_override = None
+            if week_override_value is not None and str(week_override_value).strip():
+                week_match = re.search(r"(\d+)", str(week_override_value).strip())
+                if not week_match or int(week_match.group(1)) < 1:
+                    raise ValueError("WEEK OVERRIDE must be a positive week number")
+                week_override = int(week_match.group(1))
+            site_override_value = at(row, optional_indexes["site_override"])
+            site_override = str(site_override_value or "").strip().title() or None
+            if site_override and site_override not in ("Leyte", "Manila"):
+                raise ValueError("SITE must be Leyte or Manila")
             week_start = work_date - timedelta(days=work_date.weekday())
             total_hours = manhours + ot_hours
             unique = (work_date.isoformat(), user.casefold())
@@ -2699,6 +2755,7 @@ def parse_speed_workbook(file_storage):
                 "week_start": week_start.isoformat(), "bills_processed": bills,
                 "manhours": manhours, "ot_hours": ot_hours,
                 "speed": bills / total_hours if total_hours > 0 else 0.0,
+                "week_override": week_override, "site_override": site_override,
                 "row_number": row_no,
             })
         except (ValueError, TypeError) as exc:
