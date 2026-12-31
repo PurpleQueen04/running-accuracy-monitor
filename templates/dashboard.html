@@ -66,7 +66,8 @@
     </div>
     {% if trend_series %}
     <div class="trend-chart-wrap" style="padding:8px 14px 0 8px;overflow-x:auto">
-      {% set bar_width = [18, 42 / (trend_series|length)]|min %}
+      {% set visible_series_count = (trend_series | selectattr('metric', 'equalto', default_metric) | list | length) if not selected_project else (trend_series|length) %}
+      {% set bar_width = [18, 42 / ([1, visible_series_count]|max)]|min %}
       <svg class="trend-chart" viewBox="0 0 760 300" role="img" aria-label="Monthly grouped column chart with percentage labels displayed above each accuracy bar." style="display:block;width:100%;min-width:620px;height:auto;overflow:visible">
         {% for tick in [50,60,70,80,90,100] %}
           {% set y = 245 - (tick - 50) * 3.94 %}
@@ -85,7 +86,7 @@
             {% set safe_value = [50, [100, value]|min]|max %}
             {% set bar_y = 245 - (safe_value - 50) * 3.94 %}
             {% set site_offset = (-bar_width / 2) if series.site == 'Leyte' else (bar_width / 2) if series.site == 'Manila' else 0 %}
-            {% set series_offset = site_offset if selected_project else (loop.index0 - (trend_series|length - 1) / 2) * bar_width %}
+            {% set series_offset = site_offset if selected_project else (series.project_index - (visible_series_count - 1) / 2) * bar_width %}
             <rect x="{{ marker.x|float + series_offset - bar_width / 2 }}" y="{{ bar_y }}" width="{{ bar_width - 1 }}" height="{{ 245 - bar_y }}" rx="2" fill="{{ series.color }}" opacity="0.92">
               <title>{{ series.label }} · {{ marker.title }}</title>
             </rect>
