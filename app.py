@@ -246,22 +246,27 @@ def confirm_speed_upload():
         with engine.begin() as conn:
             ensure_speed_table(conn)
             for row in pending["rows"]:
-                conn.execute(text("""
-                    INSERT INTO biller_speed_records
-                      (project_id, user_id, biller_username, site, work_date, week_start, week_label,
-                       bills_processed, manhours, ot_hours, speed, target_speed, source_file, imported_by)
-                    VALUES
-                      (:project_id, :user_id, :biller_username, :site, :work_date, :week_start, :week_label,
-                       :bills_processed, :manhours, :ot_hours, :speed, :target_speed, :source_file, :imported_by)
-                    ON CONFLICT (project_id, (lower(biller_username)), work_date)
-                    DO UPDATE SET user_id=COALESCE(EXCLUDED.user_id, biller_speed_records.user_id),
-                      biller_username=EXCLUDED.biller_username, site=EXCLUDED.site,
-                      week_start=EXCLUDED.week_start, week_label=EXCLUDED.week_label,
-                      bills_processed=EXCLUDED.bills_processed,
-                      manhours=EXCLUDED.manhours, ot_hours=EXCLUDED.ot_hours, speed=EXCLUDED.speed,
-                      target_speed=EXCLUDED.target_speed, source_file=EXCLUDED.source_file,
-                      imported_by=EXCLUDED.imported_by, imported_at=NOW()
-                """), {**row, "source_file": pending["filename"], "imported_by": g.user["id"]})
+                values = {**row, "source_file": pending["filename"], "imported_by": g.user["id"]}
+                updated = conn.execute(text("""
+                    UPDATE biller_speed_records
+                    SET biller_username=:biller_username, site=:site,
+                        week_start=:week_start, week_label=:week_label,
+                        bills_processed=:bills_processed, manhours=:manhours,
+                        ot_hours=:ot_hours, speed=:speed, target_speed=:target_speed,
+                        source_file=:source_file, imported_by=:imported_by, imported_at=NOW()
+                    WHERE project_id=:project_id
+                      AND lower(trim(biller_username))=lower(trim(:biller_username))
+                      AND work_date=:work_date
+                """), values)
+                if updated.rowcount == 0:
+                    conn.execute(text("""
+                        INSERT INTO biller_speed_records
+                          (project_id, user_id, biller_username, site, work_date, week_start, week_label,
+                           bills_processed, manhours, ot_hours, speed, target_speed, source_file, imported_by)
+                        VALUES
+                          (:project_id, NULL, :biller_username, :site, :work_date, :week_start, :week_label,
+                           :bills_processed, :manhours, :ot_hours, :speed, :target_speed, :source_file, :imported_by)
+                    """), values)
         PENDING_SPEED_IMPORTS.pop(token, None)
         session.pop("speed_preview_token", None)
         flash(f"Successfully imported {len(pending['rows'])} Speed record(s). Existing Accuracy records were not changed.", "success")
@@ -2376,10 +2381,6 @@ def ensure_speed_table(conn):
     conn.execute(text("ALTER TABLE biller_speed_records ADD COLUMN IF NOT EXISTS week_label VARCHAR(40) NOT NULL DEFAULT ''"))
     # Allow Speed rows for billers who do not have an app account yet.
     conn.execute(text("ALTER TABLE biller_speed_records ALTER COLUMN user_id DROP NOT NULL"))
-    conn.execute(text("""
-        CREATE UNIQUE INDEX IF NOT EXISTS uq_biller_speed_project_username_date
-        ON biller_speed_records(project_id, lower(biller_username), work_date)
-    """))
     conn.execute(text("""
         CREATE INDEX IF NOT EXISTS idx_biller_speed_project_week
         ON biller_speed_records(project_id, week_start, site)
