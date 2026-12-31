@@ -291,17 +291,16 @@ def download_speed_template():
     wb = Workbook()
     ws = wb.active
     ws.title = "Speed Upload"
-    headers = ["DATE", "USER", "BILLS PROCESSED", "MANHOURS", "OT HRS", "SPEED"]
+    headers = ["DATE", "USER", "BILLS PROCESSED", "MANHOURS", "OT HRS"]
     ws.append(headers)
     ws.freeze_panes = "A2"
-    ws.auto_filter.ref = "A1:F1"
-    ws.append(["12/01/2026", "sample_user", 181, 7.99, 1, "=C2/(D2+E2)"])
-    ws["F2"].number_format = "0.00"
+    ws.auto_filter.ref = "A1:E1"
+    ws.append(["12/01/2026", "sample_user", 181, 7.99, 1])
     for cell in ws[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="243B63")
         cell.alignment = Alignment(horizontal="center")
-    widths = [16, 24, 20, 16, 14, 16]
+    widths = [16, 24, 20, 16, 14]
     for idx, width in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(idx)].width = width
     notes = wb.create_sheet("Instructions")
