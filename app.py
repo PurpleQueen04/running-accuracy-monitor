@@ -342,7 +342,7 @@ def download_speed_template():
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="243B63")
         cell.alignment = Alignment(horizontal="center")
-    widths = [16, 24, 20, 16, 14]
+    widths = [16, 24, 20, 16, 14, 18, 14]
     for idx, width in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(idx)].width = width
     notes = wb.create_sheet("Instructions")
