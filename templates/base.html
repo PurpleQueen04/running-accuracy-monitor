@@ -58,6 +58,17 @@
       {% else %}{% set avatar_file = "avatar-neutral.svg" %}{% endif %}
       <div class="avatar"><img src="{{ url_for('static', filename='img/' ~ avatar_file) }}" alt="{{ current_account.full_name }} profile avatar" title="{{ current_account.full_name }}"></div></div>
     </header>{% endif %}
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <section class="flash-messages" aria-live="polite" style="display:grid;gap:8px;margin:0 0 16px">
+          {% for category, message in messages %}
+            <div role="alert" style="padding:12px 14px;border-radius:9px;border:1px solid {% if category == 'error' %}#fecaca{% else %}#bbf7d0{% endif %};background:{% if category == 'error' %}#fef2f2{% else %}#f0fdf4{% endif %};color:{% if category == 'error' %}#991b1b{% else %}#166534{% endif %};font-size:13px;font-weight:600">
+              {{ message }}
+            </div>
+          {% endfor %}
+        </section>
+      {% endif %}
+    {% endwith %}
     {% block content %}{% endblock %}
     {% if current_account %}<footer>Running Accuracy Monitor <span>·</span> Fath Cabidog</footer>{% endif %}
   </main>
