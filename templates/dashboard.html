@@ -78,7 +78,7 @@
           <text x="{{ x }}" y="272" text-anchor="middle" class="chart-axis-label" font-size="10">{{ month }}</text>
         {% endfor %}
         {% for series in trend_series %}
-          <g class="accuracy-series" data-series-index="{{ loop.index0 }}" {% if series.metric != default_metric %}style="display:none"{% endif %}>
+          <g class="accuracy-series" data-metric="{{ series.metric }}" {% if series.metric != default_metric %}style="display:none"{% endif %}>
           {% set offset = 0 %}
           {% for marker in series.markers %}
             {% set value = marker.value|float %}
