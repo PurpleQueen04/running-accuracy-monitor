@@ -175,13 +175,6 @@ def upload_speed():
                     row["biller_username"] = matches[0]["biller_username"]
                     row["site"] = matches[0]["assigned_site"]
                     row["project_id"] = project["id"]
-                week_targets = {}
-                for row in rows:
-                    key = row["week_start"]
-                    existing = week_targets.get(key)
-                    if existing is not None and abs(existing - row["target_speed"]) > 0.0001:
-                        raise ValueError(f"Different Target Speed values were found in the same week starting {key}. Use one target per week.")
-                    week_targets[key] = row["target_speed"]
                 for old_token, old_pending in list(PENDING_SPEED_IMPORTS.items()):
                     if old_pending.get("user_id") == g.user["id"]:
                         PENDING_SPEED_IMPORTS.pop(old_token, None)
