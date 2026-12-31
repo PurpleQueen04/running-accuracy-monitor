@@ -1689,9 +1689,13 @@ def dashboard():
                     comparison_rows.append(make_summary(selected_project, selected_rows, site))
             else:
                 for project in projects:
-                    project_rows = monthly_rows_for(project["id"], site)
-                    project_summaries.append(make_summary(project, project_rows, site))
-                comparison_rows = project_summaries
+                    if site is None:
+                        for site_name in ("Leyte", "Manila"):
+                            project_rows = monthly_rows_for(project["id"], site_name)
+                            comparison_rows.append(make_summary(project, project_rows, site_name))
+                    else:
+                        project_rows = monthly_rows_for(project["id"], site)
+                        comparison_rows.append(make_summary(project, project_rows, site))
 
             # Dashboard totals are volume totals only. Accuracy percentages are never
             # averaged across different projects.
@@ -1743,31 +1747,40 @@ def dashboard():
                                 "points": " ".join(points), "markers": markers,
                             })
             else:
-                for index, project in enumerate(projects):
-                    chart_rows = monthly_rows_for(project["id"], site)
-                    values = {int(r["report_month"]): number(r["external_accuracy_woc"])
-                              for r in chart_rows if r.get("external_accuracy_woc") is not None}
-                    points, markers = [], []
-                    for month_num, value in sorted(values.items()):
-                        x = 58 + (month_num - 1) * 59
-                        y = 210 - ((max(80, min(100, value)) - 80) * 8)
-                        points.append(f"{x:.1f},{y:.1f}")
-                        month_row = next((r for r in chart_rows if int(r["report_month"]) == month_num), {})
-                        tooltip_values = [
-                            ("Internal Accuracy", month_row.get("internal_accuracy")),
-                            ("External Accuracy - WC", month_row.get("external_accuracy_wc")),
-                            ("External Accuracy - WOC", month_row.get("external_accuracy_woc")),
-                            ("External Accuracy - Projected WOC", month_row.get("external_projected_woc")),
-                        ]
-                        tooltip = [f"{month_labels[month_num-1]}"]
-                        tooltip.extend(f"{name}: {float(v):.2f}%" if v is not None else f"{name}: No data"
-                                       for name, v in tooltip_values)
-                        markers.append({"x": f"{x:.1f}", "y": f"{y:.1f}", "value": f"{value:.2f}", "title": " | ".join(tooltip)})
-                    if points:
-                        trend_series.append({
-                            "label": project["name"], "color": palette[index % len(palette)],
-                            "points": " ".join(points), "markers": markers,
-                        })
+                all_project_metrics = [
+                    ("External Accuracy - WC", "external_accuracy_wc"),
+                    ("External Accuracy - WOC", "external_accuracy_woc"),
+                    ("External Accuracy - Projected WOC", "external_projected_woc"),
+                    ("Internal Accuracy", "internal_accuracy"),
+                ]
+                for metric_label, metric_key in all_project_metrics:
+                    for index, project in enumerate(projects):
+                        chart_rows = monthly_rows_for(project["id"], site)
+                        values = {int(r["report_month"]): number(r[metric_key])
+                                  for r in chart_rows if r.get(metric_key) is not None}
+                        points, markers = [], []
+                        for month_num, value in sorted(values.items()):
+                            x = 58 + (month_num - 1) * 59
+                            y = 210 - ((max(80, min(100, value)) - 80) * 8)
+                            points.append(f"{x:.1f},{y:.1f}")
+                            month_row = next((r for r in chart_rows if int(r["report_month"]) == month_num), {})
+                            tooltip_values = [
+                                ("Internal Accuracy", month_row.get("internal_accuracy")),
+                                ("External Accuracy - WC", month_row.get("external_accuracy_wc")),
+                                ("External Accuracy - WOC", month_row.get("external_accuracy_woc")),
+                                ("External Accuracy - Projected WOC", month_row.get("external_projected_woc")),
+                            ]
+                            tooltip = [f"{month_labels[month_num-1]} · {project['name']}"]
+                            tooltip.extend(f"{name}: {float(v):.2f}%" if v is not None else f"{name}: No data"
+                                           for name, v in tooltip_values)
+                            markers.append({"x": f"{x:.1f}", "y": f"{y:.1f}", "value": f"{value:.2f}", "title": " | ".join(tooltip)})
+                        if points:
+                            trend_series.append({
+                                "label": project["name"], "metric": metric_label,
+                                "site": project["name"], "project_index": index,
+                                "color": palette[index % len(palette)],
+                                "points": " ".join(points), "markers": markers,
+                            })
 
             for summary in comparison_rows:
                 if not summary["has_data"]:
