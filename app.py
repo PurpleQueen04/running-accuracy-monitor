@@ -2613,8 +2613,6 @@ def parse_speed_workbook(file_storage):
             total_hours = manhours + ot_hours
             if total_hours <= 0:
                 raise ValueError("MANHOURS + OT HRS must be greater than zero")
-            if target <= 0:
-                raise ValueError("TARGET SPEED must be greater than zero")
             unique = (work_date.isoformat(), user.casefold())
             if unique in seen:
                 raise ValueError(f"Duplicate USER and DATE in workbook: {user}, {work_date.isoformat()}")
