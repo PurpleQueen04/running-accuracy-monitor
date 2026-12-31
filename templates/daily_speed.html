@@ -1,5 +1,19 @@
 {% extends "base.html" %}
-{% block title %}Daily Speed · Running Accuracy Monitor{% endblock %}
+{% block title %}Daily Speed · Running Accuracy Monitor
+<script>
+(() => {
+  // Refresh visible Speed dashboards every 30 seconds so uploads appear without manual reload.
+  const refreshIntervalMs = 30000;
+  window.setInterval(() => {
+    if (document.visibilityState !== "visible") return;
+    // Do not interrupt a filter edit or an active form interaction.
+    const active = document.activeElement;
+    if (active && (active.matches("input, select, textarea, button") || active.closest("form"))) return;
+    window.location.reload();
+  }, refreshIntervalMs);
+})();
+</script>
+{% endblock %}
 {% block content %}
 <section class="page-heading">
   <div><div class="eyebrow">BILLER PERFORMANCE</div><h1>Daily Speed</h1><p>Daily speed performance of billers based on Supervisor uploads.</p></div>
