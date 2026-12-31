@@ -1777,7 +1777,8 @@ def dashboard():
                         if points:
                             trend_series.append({
                                 "label": project["name"], "metric": metric_label,
-                                "site": project["name"], "color": palette[index % len(palette)],
+                                "site": project["name"], "project_index": index,
+                                "color": palette[index % len(palette)],
                                 "points": " ".join(points), "markers": markers,
                             })
 
