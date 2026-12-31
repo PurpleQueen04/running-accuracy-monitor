@@ -1793,6 +1793,7 @@ def dashboard():
         totals = {"billed": 0, "audited": 0, "errors": 0, "disputes": 0}
 
     selected_project = next((p for p in projects if p["id"] == project_id), None)
+    trend_metric_options = list(dict.fromkeys(s.get("metric", s["label"]) for s in trend_series))
     return render_template(
         "dashboard.html",
         year=year,
@@ -1806,6 +1807,7 @@ def dashboard():
         comparison_rows=comparison_rows,
         below_target=below_target,
         trend_series=trend_series,
+        trend_metric_options=trend_metric_options,
         month_labels=month_labels,
         db_status=db_status,
     )
