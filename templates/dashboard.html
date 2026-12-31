@@ -53,16 +53,13 @@
 
 <div class="dashboard-two-col">
   <section class="panel dashboard-panel">
-    {% set default_metric = namespace(index=0) %}
-    {% for series in trend_series %}
-      {% if 'WOC' in series.label|upper and 'PROJECTED' not in series.label|upper %}{% set default_metric.index = loop.index0 %}{% endif %}
-    {% endfor %}
+    {% set default_metric = 'External Accuracy - WOC' %}
     <div class="panel-heading">
       <div><h2>Accuracy Trend</h2><p>{% if selected_project %}{{ selected_project.name }} · {% else %}External WOC by project · {% endif %}{{ year }}</p></div>
       <label class="trend-metric-filter">ACCURACY TYPE
         <select id="dashboardAccuracyMetric" aria-label="Select accuracy metric">
-          {% for series in trend_series %}
-          <option value="{{ loop.index0 }}" {% if loop.index0 == default_metric.index %}selected{% endif %}>{{ series.label }}</option>
+          {% for metric in trend_metric_options %}
+          <option value="{{ metric }}" {% if metric == default_metric %}selected{% endif %}>{{ metric }}</option>
           {% endfor %}
         </select>
       </label>
@@ -81,7 +78,7 @@
           <text x="{{ x }}" y="272" text-anchor="middle" class="chart-axis-label" font-size="10">{{ month }}</text>
         {% endfor %}
         {% for series in trend_series %}
-          <g class="accuracy-series" data-series-index="{{ loop.index0 }}" {% if loop.index0 != default_metric.index %}style="display:none"{% endif %}>
+          <g class="accuracy-series" data-series-index="{{ loop.index0 }}" {% if series.metric != default_metric %}style="display:none"{% endif %}>
           {% set offset = 0 %}
           {% for marker in series.markers %}
             {% set value = marker.value|float %}
@@ -99,7 +96,7 @@
     </div>
     <div class="trend-legend" id="dashboardAccuracyLegend">
       {% for series in trend_series %}
-        <span class="accuracy-legend-item" data-series-index="{{ loop.index0 }}" {% if not loop.first %}style="display:none"{% endif %}><i style="background:{{ series.color }}"></i>{{ series.label }}</span>
+        <span class="accuracy-legend-item" data-metric="{{ series.metric }}" {% if series.metric != default_metric %}style="display:none"{% endif %}><i style="background:{{ series.color }}"></i>{{ series.site }}</span>
       {% endfor %}
     </div>
     <script>
@@ -112,10 +109,10 @@
         selector.addEventListener('change', function () {
           const selected = this.value;
           groups.forEach(function (group) {
-            group.style.display = group.dataset.seriesIndex === selected ? '' : 'none';
+            group.style.display = group.dataset.metric === selected ? '' : 'none';
           });
           legendItems.forEach(function (item) {
-            item.style.display = item.dataset.seriesIndex === selected ? 'inline-flex' : 'none';
+            item.style.display = item.dataset.metric === selected ? 'inline-flex' : 'none';
           });
         });
       })();
