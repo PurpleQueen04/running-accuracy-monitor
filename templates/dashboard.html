@@ -88,7 +88,8 @@
             <rect x="{{ marker.x|float + site_offset - bar_width / 2 }}" y="{{ bar_y }}" width="{{ bar_width - 1 }}" height="{{ 245 - bar_y }}" rx="2" fill="{{ series.color }}" opacity="0.92">
               <title>{{ series.label }} · {{ marker.title }}</title>
             </rect>
-            <text x="{{ marker.x|float + site_offset }}" y="{{ [55, bar_y - 5]|max }}" text-anchor="middle" fill="{{ series.color }}" font-size="8.5" font-weight="700" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round" paint-order="stroke" pointer-events="none">{{ marker.value }}%</text>
+            {% set label_gap = 17 if series.site == 'Leyte' else 5 if series.site == 'Manila' else 5 %}
+            <text x="{{ marker.x|float + site_offset }}" y="{{ [55, bar_y - label_gap]|max }}" text-anchor="middle" fill="{{ series.color }}" font-size="8.5" font-weight="700" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round" paint-order="stroke" pointer-events="none">{{ marker.value }}%</text>
           {% endfor %}
           </g>
         {% endfor %}
