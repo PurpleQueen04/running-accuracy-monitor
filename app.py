@@ -2145,6 +2145,29 @@ def accuracy_trends():
                             "accuracy_woc": float(rec["accuracy_woc"]) if rec["accuracy_woc"] is not None else None,
                             "accuracy_woc_weight": float(rec["accuracy_woc_weight"] or 0),
                         }
+                    site_records = conn.execute(text("""
+                        SELECT project_id, site, source_type,
+                               EXTRACT(MONTH FROM work_date)::INTEGER AS report_month,
+                               SUM(CASE WHEN accuracy_pct IS NOT NULL AND audited > 0 THEN accuracy_pct * audited ELSE 0 END)
+                                 / NULLIF(SUM(CASE WHEN accuracy_pct IS NOT NULL AND audited > 0 THEN audited ELSE 0 END), 0) AS accuracy,
+                               SUM(CASE WHEN source_type='EXTERNAL' AND accuracy_woc_pct IS NOT NULL AND audited > 0 THEN accuracy_woc_pct * audited ELSE 0 END)
+                                 / NULLIF(SUM(CASE WHEN source_type='EXTERNAL' AND accuracy_woc_pct IS NOT NULL AND audited > 0 THEN audited ELSE 0 END), 0) AS accuracy_woc
+                        FROM daily_biller_accuracy
+                        WHERE project_id = ANY(:project_ids)
+                          AND (:project_id IS NULL OR project_id = :project_id)
+                          AND (:site IS NULL OR site = :site)
+                          AND EXTRACT(YEAR FROM work_date) = :year
+                          AND site IS NOT NULL AND TRIM(site) <> ''
+                        GROUP BY project_id, site, source_type, EXTRACT(MONTH FROM work_date)
+                        ORDER BY project_id, site, source_type, report_month
+                    """), {"project_ids":project_ids,"project_id":project_id,"site":site,"year":year}).mappings().all()
+                    site_monthly = {}
+                    for rec in site_records:
+                        pid, site_name, month, source = int(rec["project_id"]), rec["site"], int(rec["report_month"]), rec["source_type"]
+                        site_monthly.setdefault(pid, {}).setdefault(site_name, {}).setdefault(month, {})[source] = {
+                            "accuracy": float(rec["accuracy"]) if rec["accuracy"] is not None else None,
+                            "accuracy_woc": float(rec["accuracy_woc"]) if rec["accuracy_woc"] is not None else None,
+                        }
                     chosen = [p for p in projects if project_id is None or int(p["id"]) == project_id]
                     for project in chosen:
                         pid = int(project["id"])
@@ -2195,23 +2218,27 @@ def accuracy_trends():
         output=[]
         chosen=[p for p in projects if project_id is None or int(p["id"]) == project_id]
         for idx,project in enumerate(chosen):
-            points=[]
-            markers=[]
-            month_values=[]
-            available_values=[]
-            for m in range(1,13):
-                value=monthly.get(int(project["id"]),{}).get(m,{}).get(source,{}).get(metric)
-                month_values.append({"month":month_labels[m-1],"value":float(value) if value is not None else None})
-                if value is not None:
-                    available_values.append(float(value))
-                    x=65+(m-1)*60
-                    y=270-(max(70,min(100,value))-70)*(200/30)
-                    points.append(f"{x:.1f},{y:.1f}")
-                    markers.append({"x":f"{x:.1f}","y":f"{y:.1f}","value":f"{value:.2f}","month":month_labels[m-1]})
-            if points:
-                output.append({"label":project["name"],"color":series_color or palette[idx%len(palette)],
-                               "points":" ".join(points),"markers":markers,"months":month_values,
-                               "latest":available_values[-1] if available_values else None})
+            pid = int(project["id"])
+            available_sites = sorted(site_monthly.get(pid, {}).keys())
+            for site_idx, site_name in enumerate(available_sites):
+                points=[]
+                markers=[]
+                month_values=[]
+                available_values=[]
+                for m in range(1,13):
+                    value=site_monthly.get(pid,{}).get(site_name,{}).get(m,{}).get(source,{}).get(metric)
+                    month_values.append({"month":month_labels[m-1],"value":float(value) if value is not None else None})
+                    if value is not None:
+                        available_values.append(float(value))
+                        x=65+(m-1)*60
+                        y=270-(max(70,min(100,value))-70)*(200/30)
+                        points.append(f"{x:.1f},{y:.1f}")
+                        markers.append({"x":f"{x:.1f}","y":f"{y:.1f}","value":f"{value:.2f}","month":month_labels[m-1]})
+                if points:
+                    output.append({"label":f'{project["name"]} · {site_name}',"site":site_name,
+                                   "color":series_color or palette[(idx*2+site_idx)%len(palette)],
+                                   "points":" ".join(points),"markers":markers,"months":month_values,
+                                   "latest":available_values[-1] if available_values else None})
         return output
     return render_template("accuracy_trends.html",year=year,project_id=project_id,site=site,sites=["Leyte","Manila"],
         projects=projects,selected_project=selected_project,selected_summary=selected_summary,summaries=summaries,
