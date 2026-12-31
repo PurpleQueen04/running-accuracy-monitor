@@ -2605,7 +2605,17 @@ def parse_speed_workbook(file_storage):
             if not user:
                 raise ValueError("USER is required")
             work_date = date.fromisoformat(parse_work_date(at(row, indexes["date"])))
-            bills = numeric(at(row, indexes["bills_processed"]), "BILLS PROCESSED")
+            # Blank or non-numeric status text (e.g. abs, sus, resigned) means no bills.
+            bills_value = at(row, indexes["bills_processed"])
+            if bills_value is None or str(bills_value).strip() == "":
+                bills = 0.0
+            else:
+                try:
+                    bills = float(str(bills_value).replace(",", "").strip())
+                except (TypeError, ValueError):
+                    bills = 0.0
+                if bills < 0:
+                    raise ValueError("BILLS PROCESSED cannot be negative")
             manhours = numeric(at(row, indexes["manhours"]), "MANHOURS")
             # OT is optional: blank cells mean zero overtime hours.
             ot_value = at(row, indexes["ot_hours"])
