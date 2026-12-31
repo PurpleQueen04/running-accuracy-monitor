@@ -186,6 +186,11 @@ def upload_speed():
                             f"{row['work_date']} in External records. Please check the source data."
                         )
                     row["site"] = next(iter(sites))
+                    if not row["site"]:
+                        raise ValueError(
+                            f"Row {row['row_number']}: No Site found in matching External record for "
+                            f"{username} on {row['work_date']}."
+                        )
                     los_week = next((item["los_week"] for item in external_matches
                                      if str(item["site"] or "").strip() == row["site"]), None)
                     week_match = re.search(r"(\d+)", str(los_week).strip())
