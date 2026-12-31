@@ -5,14 +5,14 @@
   <div>
     <div class="eyebrow">SUPERVISOR WORKSPACE · {{ project.name }}</div>
     <h1>Upload Speed</h1>
-    <p>Import daily biller speed records and weekly targets for your assigned project.</p>
+    <p>Import daily biller speed records. WEEK and Target Speed are derived from the matching External file's LOS (wk) value.</p>
   </div>
   <a class="secondary-button" href="{{ url_for('download_speed_template') }}">Download Excel Template</a>
 </section>
 
 <section class="panel account-panel" style="margin-bottom:18px">
   <div class="panel-heading">
-    <div><h2>Speed Workbook Upload</h2><p>Supported formats: .xlsx and .ods. USER must match the biller's username in Account Management.</p></div>
+    <div><h2>Speed Workbook Upload</h2><p>Supported formats: .xlsx and .ods. USER must match the biller's username in Account Management. A matching External record for the same project, user, date, and site must already exist.</p></div>
   </div>
   <form method="post" enctype="multipart/form-data" class="announcement-form">
     <label class="wide">SPEED WORKBOOK
@@ -35,7 +35,7 @@
   </div>
   <div class="table-wrap">
     <table class="data-table">
-      <thead><tr><th>WEEK</th><th>DATE</th><th>USER</th><th>SITE</th><th>BILLS PROCESSED</th><th>MANHOURS</th><th>OT HRS</th><th>SPEED</th><th>TARGET</th></tr></thead>
+      <thead><tr><th>WEEK · FROM LOS (WK)</th><th>DATE</th><th>USER</th><th>SITE</th><th>BILLS PROCESSED</th><th>MANHOURS</th><th>OT HRS</th><th>SPEED</th><th>TARGET</th></tr></thead>
       <tbody>{% for row in preview %}
         <tr><td>{{ row.week_label }}</td><td>{{ row.work_date }}</td><td>{{ row.user }}</td><td>{{ row.site }}</td>
         <td>{{ '%.2f'|format(row.bills_processed) }}</td><td>{{ '%.2f'|format(row.manhours) }}</td>
@@ -44,7 +44,7 @@
       {% endfor %}</tbody>
     </table>
   </div>
-  <p class="muted" style="margin-top:10px">Enter Week labels such as Week 1 or Week 2. The system groups dates into Monday–Sunday weeks and requires one Target Speed for each week.</p>
+  <p class="muted" style="margin-top:10px">WEEK and Target Speed are automatically read from LOS (wk) in the matching External record (same project, user, date, and site).</p>
 </section>
 {% endif %}
 
