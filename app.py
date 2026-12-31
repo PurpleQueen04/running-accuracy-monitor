@@ -288,28 +288,25 @@ def confirm_speed_upload():
     try:
         with engine.begin() as conn:
             ensure_speed_table(conn)
+            # Replace the complete Speed dataset for each work date present in this
+            # workbook. Scope is limited to this project and these dates; other
+            # projects, dates, and all Accuracy records remain untouched.
+            upload_dates = sorted({row["work_date"] for row in pending["rows"]})
+            for work_date in upload_dates:
+                conn.execute(text("""
+                    DELETE FROM biller_speed_records
+                    WHERE project_id=:project_id AND work_date=:work_date
+                """), {"project_id": pending["project_id"], "work_date": work_date})
             for row in pending["rows"]:
                 values = {**row, "source_file": pending["filename"], "imported_by": g.user["id"]}
-                updated = conn.execute(text("""
-                    UPDATE biller_speed_records
-                    SET biller_username=:biller_username, site=:site,
-                        week_start=:week_start, week_label=:week_label,
-                        bills_processed=:bills_processed, manhours=:manhours,
-                        ot_hours=:ot_hours, speed=:speed, target_speed=:target_speed,
-                        source_file=:source_file, imported_by=:imported_by, imported_at=NOW()
-                    WHERE project_id=:project_id
-                      AND lower(trim(biller_username))=lower(trim(:biller_username))
-                      AND work_date=:work_date
+                conn.execute(text("""
+                    INSERT INTO biller_speed_records
+                      (project_id, user_id, biller_username, site, work_date, week_start, week_label,
+                       bills_processed, manhours, ot_hours, speed, target_speed, source_file, imported_by)
+                    VALUES
+                      (:project_id, NULL, :biller_username, :site, :work_date, :week_start, :week_label,
+                       :bills_processed, :manhours, :ot_hours, :speed, :target_speed, :source_file, :imported_by)
                 """), values)
-                if updated.rowcount == 0:
-                    conn.execute(text("""
-                        INSERT INTO biller_speed_records
-                          (project_id, user_id, biller_username, site, work_date, week_start, week_label,
-                           bills_processed, manhours, ot_hours, speed, target_speed, source_file, imported_by)
-                        VALUES
-                          (:project_id, NULL, :biller_username, :site, :work_date, :week_start, :week_label,
-                           :bills_processed, :manhours, :ot_hours, :speed, :target_speed, :source_file, :imported_by)
-                    """), values)
         PENDING_SPEED_IMPORTS.pop(token, None)
         session.pop("speed_preview_token", None)
         flash(f"Successfully imported {len(pending['rows'])} Speed record(s). Existing Accuracy records were not changed.", "success")
