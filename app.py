@@ -153,51 +153,46 @@ def upload_speed():
             try:
                 rows = parse_speed_workbook(upload)
                 with engine.begin() as conn:
-                    ensure_auth_tables(conn)
-                    biller_accounts = conn.execute(text("""
-                        SELECT u.id, u.biller_username, u.assigned_site
-                        FROM app_users u
-                        JOIN user_project_assignments a ON a.user_id=u.id
-                        WHERE u.role='biller' AND u.is_active=TRUE AND a.project_id=:project_id
-                    """), {"project_id": project["id"]}).mappings().all()
-                lookup = {}
-                for account in biller_accounts:
-                    key = str(account["biller_username"] or "").strip().casefold()
-                    if key:
-                        lookup.setdefault(key, []).append(account)
+                    ensure_daily_table(conn)
                 for row in rows:
-                    matches = lookup.get(row["user"].strip().casefold(), [])
-                    if not matches:
-                        raise ValueError(f"Row {row['row_number']}: USER '{row['user']}' is not an active biller assigned to {project['name']}.")
-                    if len(matches) > 1:
-                        raise ValueError(f"Row {row['row_number']}: USER '{row['user']}' matches multiple biller accounts. Please make the username unique for this project.")
-                    row["user_id"] = matches[0]["id"]
-                    row["biller_username"] = matches[0]["biller_username"]
-                    row["site"] = matches[0]["assigned_site"]
+                    username = row["user"].strip()
+                    # Speed records are keyed by the workbook USER value, not by an app account.
+                    row["user_id"] = None
+                    row["biller_username"] = username
                     row["project_id"] = project["id"]
                     with engine.begin() as conn:
-                        ensure_daily_table(conn)
-                        los_week = conn.execute(text("""
-                            SELECT item.value
+                        external_matches = conn.execute(text("""
+                            SELECT DISTINCT ON (d.site) d.site, item.value AS los_week
                             FROM daily_biller_accuracy d
                             CROSS JOIN LATERAL jsonb_each_text(COALESCE(d.source_details, '{}'::jsonb)) AS item(key, value)
                             WHERE d.project_id=:project_id AND d.source_type='EXTERNAL'
                               AND d.work_date=:work_date
                               AND lower(trim(d.biller_name))=lower(trim(:biller_username))
-                              AND d.site=:site
                               AND regexp_replace(lower(item.key), '[^a-z0-9]', '', 'g')='loswk'
-                            ORDER BY d.imported_at DESC
-                            LIMIT 1
+                            ORDER BY d.site, d.imported_at DESC
                         """), {
                             "project_id": project["id"], "work_date": row["work_date"],
-                            "biller_username": row["biller_username"], "site": row["site"]
-                        }).scalar_one_or_none()
-                    if los_week is None or not str(los_week).strip():
+                            "biller_username": username
+                        }).mappings().all()
+                    sites = {str(item["site"] or "").strip() for item in external_matches}
+                    if not external_matches:
                         raise ValueError(
                             f"Row {row['row_number']}: No matching External LOS (wk) found for "
-                            f"{row['user']} on {row['work_date']} ({row['site']}). "
-                            "Import the matching External file first."
+                            f"{username} on {row['work_date']}. Import the matching External file first."
                         )
+                    if len(sites) != 1:
+                        raise ValueError(
+                            f"Row {row['row_number']}: Multiple Sites found for {username} on "
+                            f"{row['work_date']} in External records. Please check the source data."
+                        )
+                    row["site"] = next(iter(sites))
+                    if not row["site"]:
+                        raise ValueError(
+                            f"Row {row['row_number']}: No Site found in matching External record for "
+                            f"{username} on {row['work_date']}."
+                        )
+                    los_week = next((item["los_week"] for item in external_matches
+                                     if str(item["site"] or "").strip() == row["site"]), None)
                     week_match = re.search(r"(\d+)", str(los_week).strip())
                     if not week_match or int(week_match.group(1)) < 1:
                         raise ValueError(
@@ -256,21 +251,27 @@ def confirm_speed_upload():
         with engine.begin() as conn:
             ensure_speed_table(conn)
             for row in pending["rows"]:
-                conn.execute(text("""
-                    INSERT INTO biller_speed_records
-                      (project_id, user_id, biller_username, site, work_date, week_start, week_label,
-                       bills_processed, manhours, ot_hours, speed, target_speed, source_file, imported_by)
-                    VALUES
-                      (:project_id, :user_id, :biller_username, :site, :work_date, :week_start, :week_label,
-                       :bills_processed, :manhours, :ot_hours, :speed, :target_speed, :source_file, :imported_by)
-                    ON CONFLICT (project_id, user_id, work_date)
-                    DO UPDATE SET biller_username=EXCLUDED.biller_username, site=EXCLUDED.site,
-                      week_start=EXCLUDED.week_start, week_label=EXCLUDED.week_label,
-                      bills_processed=EXCLUDED.bills_processed,
-                      manhours=EXCLUDED.manhours, ot_hours=EXCLUDED.ot_hours, speed=EXCLUDED.speed,
-                      target_speed=EXCLUDED.target_speed, source_file=EXCLUDED.source_file,
-                      imported_by=EXCLUDED.imported_by, imported_at=NOW()
-                """), {**row, "source_file": pending["filename"], "imported_by": g.user["id"]})
+                values = {**row, "source_file": pending["filename"], "imported_by": g.user["id"]}
+                updated = conn.execute(text("""
+                    UPDATE biller_speed_records
+                    SET biller_username=:biller_username, site=:site,
+                        week_start=:week_start, week_label=:week_label,
+                        bills_processed=:bills_processed, manhours=:manhours,
+                        ot_hours=:ot_hours, speed=:speed, target_speed=:target_speed,
+                        source_file=:source_file, imported_by=:imported_by, imported_at=NOW()
+                    WHERE project_id=:project_id
+                      AND lower(trim(biller_username))=lower(trim(:biller_username))
+                      AND work_date=:work_date
+                """), values)
+                if updated.rowcount == 0:
+                    conn.execute(text("""
+                        INSERT INTO biller_speed_records
+                          (project_id, user_id, biller_username, site, work_date, week_start, week_label,
+                           bills_processed, manhours, ot_hours, speed, target_speed, source_file, imported_by)
+                        VALUES
+                          (:project_id, NULL, :biller_username, :site, :work_date, :week_start, :week_label,
+                           :bills_processed, :manhours, :ot_hours, :speed, :target_speed, :source_file, :imported_by)
+                    """), values)
         PENDING_SPEED_IMPORTS.pop(token, None)
         session.pop("speed_preview_token", None)
         flash(f"Successfully imported {len(pending['rows'])} Speed record(s). Existing Accuracy records were not changed.", "success")
@@ -343,15 +344,21 @@ def my_speed():
                 SELECT work_date, week_start, week_label, bills_processed, manhours, ot_hours,
                        speed, target_speed, site
                 FROM biller_speed_records
-                WHERE user_id=:user_id AND work_date >= :month_start AND work_date < :month_end
+                WHERE lower(trim(biller_username))=lower(trim(:biller_username))
+                  AND work_date >= :month_start AND work_date < :month_end
+                  AND EXISTS (SELECT 1 FROM user_project_assignments a
+                              WHERE a.user_id=:user_id AND a.project_id=biller_speed_records.project_id)
                 ORDER BY work_date DESC
-            """), {"user_id": g.user["id"], "month_start": month_start, "month_end": month_end}).mappings().all()
+            """), {"user_id": g.user["id"], "biller_username": g.user.get("biller_username") or g.user.get("username"), "month_start": month_start, "month_end": month_end}).mappings().all()
             totals = conn.execute(text("""
                 SELECT COALESCE(SUM(bills_processed),0) AS bills,
                        COALESCE(SUM(manhours + ot_hours),0) AS hours
                 FROM biller_speed_records
-                WHERE user_id=:user_id AND work_date >= :month_start AND work_date < :month_end
-            """), {"user_id": g.user["id"], "month_start": month_start, "month_end": month_end}).mappings().one()
+                WHERE lower(trim(biller_username))=lower(trim(:biller_username))
+                  AND work_date >= :month_start AND work_date < :month_end
+                  AND EXISTS (SELECT 1 FROM user_project_assignments a
+                              WHERE a.user_id=:user_id AND a.project_id=biller_speed_records.project_id)
+            """), {"user_id": g.user["id"], "biller_username": g.user.get("biller_username") or g.user.get("username"), "month_start": month_start, "month_end": month_end}).mappings().one()
             summary = {"bills": int(totals["bills"]), "hours": float(totals["hours"]),
                        "speed": (float(totals["bills"]) / float(totals["hours"])) if totals["hours"] else None}
     return render_template("my_speed.html", rows=rows, summary=summary, month=selected_month,
@@ -2380,6 +2387,8 @@ def ensure_speed_table(conn):
         )
     """))
     conn.execute(text("ALTER TABLE biller_speed_records ADD COLUMN IF NOT EXISTS week_label VARCHAR(40) NOT NULL DEFAULT ''"))
+    # Allow Speed rows for billers who do not have an app account yet.
+    conn.execute(text("ALTER TABLE biller_speed_records ALTER COLUMN user_id DROP NOT NULL"))
     conn.execute(text("""
         CREATE INDEX IF NOT EXISTS idx_biller_speed_project_week
         ON biller_speed_records(project_id, week_start, site)
