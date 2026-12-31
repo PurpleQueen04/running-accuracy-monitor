@@ -4,11 +4,19 @@
 <section class="page-heading">
   <div><div class="eyebrow">MY WORKSPACE</div><h1>My Speed</h1><p>Daily speed results and weekly targets uploaded by your Supervisor.</p></div>
 </section>
-<section class="panel" style="margin-bottom:18px">
-  <form method="get" style="display:flex;gap:14px;align-items:end;flex-wrap:wrap">
-    <label style="min-width:190px">SELECT MONTH
-      <input type="month" name="month" value="{{ month }}" onchange="this.form.submit()">
-    </label>
+<section class="panel my-speed-filter" style="margin-bottom:18px;padding:16px 20px">
+  <form method="get" class="my-speed-filter-form" style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
+    <div style="display:flex;align-items:center;gap:12px;min-width:0">
+      <span style="display:flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:11px;background:#eef4ff;color:#3157a5;font-size:18px">▦</span>
+      <div style="display:flex;flex-direction:column;gap:3px">
+        <label for="my-speed-month" style="font-size:11px;font-weight:800;letter-spacing:.08em;color:#64748b">SELECT MONTH</label>
+        <span style="font-size:12px;color:#8994a5">Choose a month to view your speed records</span>
+      </div>
+    </div>
+    <div style="position:relative;min-width:210px;max-width:260px;flex:0 1 240px">
+      <input id="my-speed-month" type="month" name="month" value="{{ month }}" onchange="this.form.submit()" aria-label="Select month"
+        style="width:100%;height:42px;box-sizing:border-box;padding:0 13px;border:1px solid #d7dfeb;border-radius:10px;background:#fff;color:#243244;font:600 13px Inter, sans-serif;box-shadow:0 1px 2px rgba(15,23,42,.04);outline:none;cursor:pointer">
+    </div>
   </form>
 </section>
 <section class="accuracy-strip" style="margin-bottom:18px">
