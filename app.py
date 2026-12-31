@@ -349,8 +349,11 @@ def my_speed():
                 SELECT COALESCE(SUM(bills_processed),0) AS bills,
                        COALESCE(SUM(manhours + ot_hours),0) AS hours
                 FROM biller_speed_records
-                WHERE user_id=:user_id AND work_date >= :month_start AND work_date < :month_end
-            """), {"user_id": g.user["id"], "month_start": month_start, "month_end": month_end}).mappings().one()
+                WHERE lower(trim(biller_username))=lower(trim(:biller_username))
+                  AND work_date >= :month_start AND work_date < :month_end
+                  AND EXISTS (SELECT 1 FROM user_project_assignments a
+                              WHERE a.user_id=:user_id AND a.project_id=biller_speed_records.project_id)
+            """), {"user_id": g.user["id"], "biller_username": g.user.get("biller_username") or g.user.get("username"), "month_start": month_start, "month_end": month_end}).mappings().one()
             summary = {"bills": int(totals["bills"]), "hours": float(totals["hours"]),
                        "speed": (float(totals["bills"]) / float(totals["hours"])) if totals["hours"] else None}
     return render_template("my_speed.html", rows=rows, summary=summary, month=selected_month,
