@@ -125,7 +125,7 @@ def enforce_login():
     g.user = user
     if user["role"] == "biller" and request.endpoint not in ("dashboard", "my_error_records", "my_daily_accuracy", "my_speed", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
         return redirect(url_for("my_error_records"))
-    if user["role"] == "supervisor" and request.endpoint not in ("dashboard", "running_accuracy", "accuracy_trends", "upload_speed", "confirm_speed_upload", "download_speed_template", "supervisor_daily_accuracy", "below_target_billers", "announcements", "edit_announcement", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
+    if user["role"] == "supervisor" and request.endpoint not in ("dashboard", "running_accuracy", "accuracy_trends", "upload_speed", "confirm_speed_upload", "download_speed_template", "supervisor_daily_accuracy", "daily_speed", "below_target_billers", "announcements", "edit_announcement", "my_notifications", "notification_detail", "announcement_attachment", "mark_notification_read"):
         return redirect(url_for("dashboard"))
 
 
@@ -322,6 +322,55 @@ def download_speed_template():
     output.seek(0)
     return send_file(output, as_attachment=True, download_name="Supervisor_Speed_Upload_Template.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.get("/daily-speed")
+def daily_speed():
+    if g.user["role"] not in ("admin", "supervisor"):
+        abort(403)
+    projects = get_accessible_projects(g.user)
+    project_id = request.args.get("project_id", type=int)
+    if g.user["role"] == "supervisor":
+        project_id = resolve_project_selection(projects, project_id)
+    elif project_id and not project_is_accessible(project_id):
+        abort(403)
+    month = (request.args.get("month") or date.today().strftime("%Y-%m")).strip()
+    try:
+        month_start = date.fromisoformat(month + "-01")
+    except ValueError:
+        month_start = date.today().replace(day=1)
+        month = month_start.strftime("%Y-%m")
+    month_end = date(month_start.year + (1 if month_start.month == 12 else 0),
+                     1 if month_start.month == 12 else month_start.month + 1, 1)
+    selected_date = (request.args.get("date") or "").strip()
+    try:
+        work_date = date.fromisoformat(selected_date) if selected_date else None
+    except ValueError:
+        work_date, selected_date = None, ""
+    site = (request.args.get("site") or "").strip() or None
+    with engine.begin() as conn:
+        ensure_speed_table(conn)
+        sites = conn.execute(text("""
+            SELECT DISTINCT site FROM biller_speed_records
+            WHERE (CAST(:pid AS BIGINT) IS NULL OR project_id=:pid) ORDER BY site
+        """), {"pid": project_id}).scalars().all()
+        rows = conn.execute(text("""
+            SELECT s.work_date,s.biller_username,s.site,p.name AS project_name,s.week_label,
+                   s.bills_processed,s.manhours,s.ot_hours,s.speed,s.target_speed
+            FROM biller_speed_records s JOIN projects p ON p.id=s.project_id
+            WHERE (CAST(:pid AS BIGINT) IS NULL OR s.project_id=:pid)
+              AND ((CAST(:wd AS DATE) IS NOT NULL AND s.work_date=:wd)
+                OR (CAST(:wd AS DATE) IS NULL AND s.work_date>=:ms AND s.work_date<:me))
+              AND (CAST(:site AS TEXT) IS NULL OR s.site=:site)
+            ORDER BY s.work_date DESC,p.name,s.biller_username
+        """), {"pid":project_id,"wd":work_date,"ms":month_start,"me":month_end,"site":site}).mappings().all()
+    totals = {"bills":sum(float(x["bills_processed"] or 0) for x in rows),
+              "hours":sum(float(x["manhours"] or 0)+float(x["ot_hours"] or 0) for x in rows),
+              "count":len(rows),
+              "below":sum(1 for x in rows if float(x["speed"] or 0)<float(x["target_speed"] or 0))}
+    return render_template("daily_speed.html",projects=projects,selected_project_id=project_id,
+        month=month,selected_date=selected_date,sites=sites,selected_site=site or "",
+        rows=rows,totals=totals,db_status="Connected" if engine else "Not configured")
 
 
 @app.get("/my-speed")
