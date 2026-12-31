@@ -2616,14 +2616,14 @@ def parse_speed_workbook(file_storage):
                     bills = 0.0
                 if bills < 0:
                     raise ValueError("BILLS PROCESSED cannot be negative")
-            manhours = numeric(at(row, indexes["manhours"]), "MANHOURS")
+            # Blank MANHOURS, like blank BILLS PROCESSED, means zero.
+            manhours_value = at(row, indexes["manhours"])
+            manhours = 0.0 if manhours_value is None or str(manhours_value).strip() == "" else numeric(manhours_value, "MANHOURS")
             # OT is optional: blank cells mean zero overtime hours.
             ot_value = at(row, indexes["ot_hours"])
             ot_hours = 0.0 if ot_value is None or str(ot_value).strip() == "" else numeric(ot_value, "OT HRS")
             week_start = work_date - timedelta(days=work_date.weekday())
             total_hours = manhours + ot_hours
-            if total_hours <= 0:
-                raise ValueError("MANHOURS + OT HRS must be greater than zero")
             unique = (work_date.isoformat(), user.casefold())
             if unique in seen:
                 raise ValueError(f"Duplicate USER and DATE in workbook: {user}, {work_date.isoformat()}")
@@ -2632,7 +2632,7 @@ def parse_speed_workbook(file_storage):
                 "user": user, "work_date": work_date.isoformat(),
                 "week_start": week_start.isoformat(), "bills_processed": bills,
                 "manhours": manhours, "ot_hours": ot_hours,
-                "speed": bills / total_hours,
+                "speed": bills / total_hours if total_hours > 0 else 0.0,
                 "row_number": row_no,
             })
         except (ValueError, TypeError) as exc:
