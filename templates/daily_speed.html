@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Daily Speed · Running Accuracy Monitor{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div><div class="eyebrow">BILLER PERFORMANCE</div><h1>Daily Speed</h1><p>Daily speed performance of billers based on Supervisor uploads.</p></div>
+  <form class="filters daily-speed-filters" method="get">
+    {% if current_account.role == "admin" %}
+    <label>PROJECT
+      <select name="project_id"><option value="">All Projects</option>{% for p in projects %}<option value="{{ p.id }}" {% if selected_project_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
+    </label>
+    {% else %}{% for p in projects %}<input type="hidden" name="project_id" value="{{ p.id }}">{% endfor %}{% endif %}
+    <label>MONTH<input type="month" name="month" value="{{ month }}"></label>
+    <label>SPECIFIC DATE<input type="date" name="date" value="{{ selected_date }}"></label>
+    <label>SITE<select name="site"><option value="">All Sites</option>{% for s in sites %}<option value="{{ s }}" {% if selected_site == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+    <button class="primary-button" type="submit">Apply Filters</button>
+  </form>
+</section>
+<section class="dashboard-kpis daily-speed-kpis">
+  <article class="stat-card"><div class="stat-label">BILLERS WITH RECORDS</div><div class="stat-value">{{ totals.count }}</div><div class="stat-note">Selected period</div></article>
+  <article class="stat-card"><div class="stat-label">BILLS PROCESSED</div><div class="stat-value">{{ totals.bills|round(0)|int }}</div><div class="stat-note">Total volume</div></article>
+  <article class="stat-card"><div class="stat-label">TOTAL HOURS</div><div class="stat-value">{{ '%.2f'|format(totals.hours) }}</div><div class="stat-note">Manhours + OT hours</div></article>
+  <article class="stat-card accent-card"><div class="stat-label">BELOW TARGET</div><div class="stat-value">{{ totals.below }}</div><div class="stat-note">Daily records below target</div></article>
+</section>
+<section class="panel">
+  <div class="panel-heading"><div><h2>Biller Daily Speed Records</h2><p>Actual speed compared with the target for each biller's LOS week.</p></div><span class="subtle-tag">{{ rows|length }} RECORDS</span></div>
+  <div class="table-wrap"><table class="comparison-table daily-speed-table">
+    <thead><tr><th>DATE</th>{% if current_account.role == "admin" and not selected_project_id %}<th>PROJECT</th>{% endif %}<th>SITE</th><th>BILLER</th><th>WEEK</th><th>BILLS PROCESSED</th><th>MANHOURS</th><th>OT HRS</th><th>TOTAL HOURS</th><th>DAILY SPEED</th><th>TARGET SPEED</th><th>STATUS</th></tr></thead>
+    <tbody>{% for row in rows %}<tr>
+      <td class="month">{{ row.work_date.strftime('%b %d, %Y') }}</td>
+      {% if current_account.role == "admin" and not selected_project_id %}<td>{{ row.project_name }}</td>{% endif %}
+      <td>{{ row.site or '—' }}</td><td><strong>{{ row.biller_username }}</strong></td><td>{{ row.week_label or '—' }}</td>
+      <td>{{ row.bills_processed|round(0)|int }}</td><td>{{ '%.2f'|format(row.manhours) }}</td><td>{{ '%.2f'|format(row.ot_hours) }}</td>
+      <td>{{ '%.2f'|format(row.manhours + row.ot_hours) }}</td><td><strong>{{ '%.2f'|format(row.speed) }}</strong></td><td>{{ '%.2f'|format(row.target_speed) }}</td>
+      <td>{% if row.speed >= row.target_speed %}<span class="status-good">On Target</span>{% else %}<span class="status-warning">Below Target</span>{% endif %}</td>
+    </tr>{% else %}<tr><td colspan="12"><div class="empty-state"><strong>No Speed records found</strong><span>Try another month, date, project, or site. Records appear here after a Supervisor uploads the Speed workbook.</span></div></td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+<style>
+.daily-speed-filters{display:flex;align-items:end;gap:10px;flex-wrap:wrap}.daily-speed-filters label{display:flex;flex-direction:column;gap:6px;font-size:10px;font-weight:800;color:#718096;letter-spacing:.06em}.daily-speed-filters input,.daily-speed-filters select{min-height:38px;padding:8px 10px;border:1px solid #dce3eb;border-radius:8px;background:#fff;color:#243244;font:600 12px Inter,sans-serif}.daily-speed-table th,.daily-speed-table td{white-space:nowrap}.daily-speed-kpis .stat-value{font-size:25px}
+@media(max-width:700px){.daily-speed-filters{width:100%}.daily-speed-filters label{flex:1 1 140px}.daily-speed-filters button{width:100%}}
+</style>
+{% endblock %}
